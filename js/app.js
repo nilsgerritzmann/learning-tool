@@ -111,23 +111,18 @@ function renderNav(name, id) {
   const topics = all('topics').sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const cur = ['topic', 'study', 'exam'].includes(name) ? id : name === 'concept' ? get('concepts', id)?.topicId : '';
   const due = topics.reduce((n, t) => n + dueNowCount(t), 0);
-  const examHref = `#exam${cur || topics[0] ? `-${cur || topics[0].id}` : ''}`;
   const topicHref = cur ? `#topic-${cur}` : topics[0] ? `#topic-${topics[0].id}` : '#new';
   $('#nav').innerHTML = `
     <a href="#today" class="${name === '' ? 'on' : ''}">${icon('today')}<span class="grow">Today</span>${due ? `<span class="pill">${due}</span>` : ''}</a>
     <div class="nav-label">Topics</div>
-    ${topics.map((t) => `<a href="#topic-${t.id}" class="${cur === t.id && name !== 'exam' ? 'on' : ''}">${icon('topic')}<span class="ellipsis">${esc(t.name)}</span></a>`).join('')}
+    ${topics.map((t) => `<a href="#topic-${t.id}" class="${cur === t.id ? 'on' : ''}">${icon('topic')}<span class="ellipsis">${esc(t.name)}</span></a>`).join('')}
     <a href="#new" class="${name === 'new' ? 'on' : ''} muted">${icon('plus')}New topic</a>
-    <div class="nav-label">Practice</div>
-    <a href="${examHref}" class="${name === 'exam' ? 'on' : ''}">${icon('quiz')}Mock exam</a>
-    <a href="#settings" class="${name === 'settings' ? 'on' : ''}">${icon('settings')}Settings</a>
-    <div class="nav-foot"><div id="install-slot"></div><div id="save-status"></div>${AI.aiReady() ? `AI: ${esc(AI.providerLabel())}` : '<a href="#settings" class="warn-link">AI not set up</a>'}</div>`;
+    <div class="nav-foot"><a href="#settings" class="${name === 'settings' ? 'on' : ''}">${icon('settings')}Settings</a><div id="install-slot"></div><div id="save-status"></div>${AI.aiReady() ? `AI: ${esc(AI.providerLabel())}` : '<a href="#settings" class="warn-link">AI not set up</a>'}</div>`;
   const tab = (href, on, ic, label, extra = '') => `<a href="${href}" class="${on ? 'on' : ''}">${icon(ic, 22)}<span>${label}</span>${extra}</a>`;
   $('#tabbar').innerHTML = `
     ${tab('#today', name === '', 'today', 'Today', due ? `<i class="dot-badge">${due > 99 ? '99+' : due}</i>` : '')}
-    ${tab(topicHref, ['topic', 'concept', 'new'].includes(name), 'topic', 'Topics')}
+    ${tab(topicHref, ['topic', 'concept', 'new', 'study', 'exam'].includes(name), 'topic', 'Topics')}
     <button type="button" class="tab-add" id="tab-add" aria-label="Add knowledge">${icon('plus', 24)}</button>
-    ${tab(examHref, name === 'exam', 'quiz', 'Exam')}
     ${tab('#settings', name === 'settings', 'settings', 'Settings')}`;
   $('#tab-add').onclick = () => openAdd(name === 'concept' ? { conceptId: id } : {});
   renderStatus(store.status);
@@ -466,6 +461,7 @@ function renderTopic(id) {
     <header class="topic-head">
       <h1>${esc(t.name)}</h1>
       <div class="row gap">
+        <a class="btn" id="mock" href="#exam-${t.id}">Mock exam</a>
         ${todo ? `<button class="btn primary" id="study">Study · ${todo}</button>` : p.newLeft ? `<button class="btn primary" id="more">Learn 10 more</button>` : ''}
         <div class="menu-wrap">
           <button class="icon-btn big" id="topic-menu" aria-haspopup="menu" aria-expanded="false" aria-label="More">⋯</button>
@@ -1191,9 +1187,9 @@ function renderExam(topicId) {
   const mocks = (t.mocks || []).slice().reverse();
   const full = Math.min(40, pool);
   view().innerHTML = `
-    <header class="page-head"><div><p class="eyebrow">${esc(t.name)}</p><h1>Mock exam</h1>
+    <header class="page-head"><div><p class="eyebrow"><a href="#topic-${t.id}">← ${esc(t.name)}</a></p><h1>Mock exam</h1>
       <p class="sub">Mixed scenario questions from all modules, against the clock. You see the answers at the end, like in the real exam. ${t.examProfile?.text ? 'New questions follow your exam profile.' : `Add sample exams on the <a href="#topic-${t.id}">topic page</a> so new questions match the real exam.`}</p></div>
-      ${topics.length > 1 ? `<select id="exam-topic" aria-label="Topic">${topics.map((x) => `<option value="${x.id}" ${x.id === t.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>` : ''}</header>
+    </header>
     <section class="stat-tiles">
       <div class="panel"><p class="sub">Questions available</p><p class="big">${pool}</p><p class="sub">from ${new Set(all('cards').filter((c) => P.isQuiz(c) && c.topicId === t.id && c.status === 'active').map((c) => c.conceptId)).size} modules</p></div>
       <div class="panel"><p class="sub">Last mock</p><p class="big">${mocks[0] ? pct(mocks[0].right / mocks[0].n) : '–'}</p><p class="sub">${mocks[0] ? `${mocks[0].right} of ${mocks[0].n} · ${fmtDate(mocks[0].at)}` : 'None taken yet'}</p></div>
@@ -1207,7 +1203,6 @@ function renderExam(topicId) {
       ${AI.aiReady() && withCards.length ? `<p class="sub top-gap">${withCards.length} module${withCards.length === 1 ? ' has' : 's have'} cards. <button class="btn small" id="write-all">Write 3 more questions for each</button></p>` : ''}
     </section>
     ${mocks.length ? `<section class="panel"><h3>Earlier mocks</h3><ul class="mock-list">${mocks.map((m) => `<li><span>${fmtDate(m.at)}</span>${bar(m.right / m.n)}<b>${pct(m.right / m.n)}</b><span class="sub">${m.right} of ${m.n} · ${m.minutes} min</span></li>`).join('')}</ul></section>` : ''}`;
-  $('#exam-topic') && ($('#exam-topic').onchange = (e) => go(`#exam-${e.target.value}`));
   $('#start-full') && ($('#start-full').onclick = () => startExam(t.id, full));
   $('#start-short') && ($('#start-short').onclick = () => startExam(t.id, 10));
   $('#write-all') && ($('#write-all').onclick = async (e) => {
