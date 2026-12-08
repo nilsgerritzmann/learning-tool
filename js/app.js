@@ -1111,9 +1111,9 @@ async function grade(g) {
   s.undo.push({ id, undoFn, g });
   s.done++;
   if (g === Rating.Again) s.stats.again++; else s.stats.ok++;
-  // cards due again within 20 minutes come back later in this session
+  // only a card you got wrong comes back later in this session; a correct answer is done for today
   const card = get('cards', id);
-  if (new Date(card.srs.due).getTime() - Date.now() < 20 * 60000) s.queue.splice(Math.min(s.queue.length, 4), 0, id);
+  if (g === Rating.Again && new Date(card.srs.due).getTime() - Date.now() < 20 * 60000) s.queue.splice(Math.min(s.queue.length, 4), 0, id);
   s.revealed = false; s.chosen = null; s.picks = []; s.shownAt = Date.now();
   delete s.order[id];
   drawStudy();

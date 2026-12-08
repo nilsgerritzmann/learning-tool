@@ -206,6 +206,36 @@ def main():
                     page.click('#continue')
             check(seen['single'] >= 1 and seen['multi'] >= 1, f'session had both question kinds {seen}')
 
+            # ---------- a correct answer is asked once, a wrong one comes back ----------
+            ev("""async (ids) => { const M = await import('./js/model.js');
+              await M.addQuizQuestions(ids.t, [
+                { conceptId: ids.c, front: 'Q-once-A', options: ['a', 'b', 'c', 'd'], correct: 1, explanation: 'e' },
+                { conceptId: ids.c, front: 'Q-once-B', options: ['a', 'b', 'c', 'd'], correct: 1, explanation: 'e' }]); }""", ids)
+            page.goto(BASE + '#today')
+            page.goto(BASE + f'#study-{tid}')
+            page.wait_for_selector('.study-card')
+            asked = []
+            for _ in range(8):
+                page.wait_for_selector('.mc-opt:not([disabled]), .study-done')
+                if not page.query_selector('.study-card'):
+                    break
+                q = page.inner_text('.question').strip()
+                if page.query_selector('.study-card .chip:has-text("Multiple answers")'):
+                    # a multiple-answer question from before may be due again: answer it right and move on
+                    for letter in ('a', 'd'):
+                        [o for o in page.query_selector_all('.mc-opt') if o.inner_text().strip().split('\n')[1:2] == [letter]][0].click()
+                    page.click('#check'); page.click('#continue')
+                    continue
+                asked.append(q)
+                wrong_now = q.startswith('Q-once-B') and asked.count(q) == 1
+                letter = 'a' if wrong_now else 'b'
+                [o for o in page.query_selector_all('.mc-opt') if o.inner_text().strip().split('\n')[1:2] == [letter]][0].click()
+                page.click('#continue')
+            check(asked.count('Q-once-A') == 1, f'a correct single-choice question is asked once ({asked})')
+            check(asked.count('Q-once-B') == 2, f'a wrong single-choice question comes back once more ({asked})')
+            ev("""async () => { const S = await import('./js/store.js'); const M = await import('./js/model.js');
+              await M.deleteCards(S.all('cards').filter((c) => String(c.front).startsWith('Q-once-')).map((c) => c.id)); }""")
+
             # ---------- mock exam ----------
             ev("""async (ids) => { const M = await import('./js/model.js');
               const mk = (n, multi) => ({ conceptId: ids.c, front: (multi ? 'Q-multi-' : 'Q-single-') + n, options: ['ok1', 'bad1', 'ok2', 'bad2', 'bad3'], correct: multi ? 0 : 0, ...(multi ? { correctSet: [0, 2] } : {}), explanation: 'because' });
