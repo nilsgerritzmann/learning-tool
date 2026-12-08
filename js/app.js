@@ -415,9 +415,9 @@ function renderNewTopic() {
 }
 
 // =====================================================================
-// Topic: learning paths and their modules. Only started modules are shown.
+// Topic: learning paths and their modules. Paths are folded; the one you are working on is open.
 // =====================================================================
-const shown = new Set(); // groups whose not-started modules are listed
+const openGroups = new Map(); // topic id -> ids of the groups that are open
 let editTree = false;
 const isStarted = (c) => all('cards').some((x) => x.conceptId === c.id) || all('snippets').some((s) => s.conceptId === c.id);
 
@@ -426,67 +426,83 @@ function renderTopic(id) {
   if (!t) return go('#today');
   const p = P.topicPlan(t);
   const todo = P.buildQueue(t).length;
+  if (!openGroups.has(t.id)) {
+    // start with the path you are in the middle of, otherwise the first one
+    const paths = P.childrenOf(t.id, null).filter((n) => P.childrenOf(t.id, n.id).length);
+    const cur = paths.find((n) => P.descendantLeaves(n).some(isStarted) && P.nodeMastery(n).value < 0.9) || paths[0];
+    openGroups.set(t.id, new Set(cur ? [cur.id] : []));
+  }
+  const open = openGroups.get(t.id);
 
   const leafRow = (node, depth) => {
     const m = P.conceptMastery(node.id);
-    const cards = all('cards').filter((c) => c.conceptId === node.id && c.status !== 'suspended' && P.isKnowledge(c)).length;
     const started = isStarted(node);
     return `<div class="tree-row leaf ${started ? '' : 'idle'}" style="--depth:${depth}">
-      <span class="dot" style="background:${masteryColor(m.value, m.empty)}"></span>
+      <span class="dot" style="background:${masteryColor(m.value, m.empty)}" title="${started && !m.empty ? pct(m.value) : 'not started'}"></span>
       <a class="t-title" href="#concept-${node.id}">${esc(node.title)}</a>
-      <span class="t-meta">${started ? `${cards} card${cards === 1 ? '' : 's'}` : node.units?.length ? `${node.units.length} units` : ''}</span>
-      ${started ? `${bar(m.value, m.empty)}<span class="num">${m.empty ? '–' : pct(m.value)}</span>` : '<span></span><span></span>'}
-      ${editTree ? editBtns(node) : '<span></span>'}</div>`;
+      ${editTree ? editBtns(node) : ''}</div>`;
   };
   const groupRows = (node, depth) => {
     const kids = P.childrenOf(t.id, node.id);
-    const ls = P.descendantLeaves(node);
-    const started = ls.filter(isStarted).length;
     const m = P.nodeMastery(node);
+    const isOpen = editTree || open.has(node.id);
     let html = `<div class="tree-row group d${Math.min(depth, 3)}" style="--depth:${depth}">
-      <span></span><span class="t-title">${esc(node.title)}</span>
-      <span class="t-meta">${started} of ${ls.length} started</span>
+      <button class="grp-btn" data-toggle="${node.id}" aria-expanded="${isOpen}"><span class="chev" aria-hidden="true">›</span><span class="t-title">${esc(node.title)}</span></button>
       ${bar(m.value)}<span class="num">${pct(m.value)}</span>
-      ${editTree ? editBtns(node) : '<span></span>'}</div>`;
+      ${editTree ? editBtns(node) : ''}</div>`;
+    if (!isOpen) return html;
     const leafKids = kids.filter((k) => !P.childrenOf(t.id, k.id).length);
     const groupKids = kids.filter((k) => P.childrenOf(t.id, k.id).length);
-    const open = editTree || shown.has(node.id);
-    const visible = open ? leafKids : leafKids.filter(isStarted);
-    html += visible.map((k) => leafRow(k, depth + 1)).join('');
-    const hidden = leafKids.length - visible.length;
-    if (hidden) html += `<button class="tree-more" style="--depth:${depth + 1}" data-show="${node.id}">＋ ${hidden} not started</button>`;
-    else if (shown.has(node.id) && !editTree && leafKids.some((k) => !isStarted(k))) html += `<button class="tree-more" style="--depth:${depth + 1}" data-hide="${node.id}">Show started only</button>`;
+    html += [...leafKids.filter(isStarted), ...leafKids.filter((k) => !isStarted(k))].map((k) => leafRow(k, depth + 1)).join('');
     html += groupKids.map((g) => groupRows(g, depth + 1)).join('');
     return html;
   };
   const tops = P.childrenOf(t.id, null);
   const rows = tops.map((n) => (P.childrenOf(t.id, n.id).length ? groupRows(n, 0) : leafRow(n, 0))).join('');
+  const examBit = t.deadline && p.daysLeft ? ` · <span title="${esc(fmtDate(t.deadline))}">exam in ${p.daysLeft} day${p.daysLeft === 1 ? '' : 's'}</span>` : '';
 
   view().innerHTML = `
     ${helperBanner()}
-    <header class="page-head">
-      <div><p class="eyebrow">Topic</p><h1>${esc(t.name)}</h1><p class="sub">${esc(t.goal || '')}</p></div>
-      <div class="row gap wrap">
-        <button class="btn" id="edit-topic">Topic settings</button>
-        <button class="btn primary" id="study" ${todo ? '' : 'disabled'}>Study · ${todo}</button>
+    <header class="topic-head">
+      <h1>${esc(t.name)}</h1>
+      <div class="row gap">
+        ${todo ? `<button class="btn primary" id="study">Study · ${todo}</button>` : p.newLeft ? `<button class="btn primary" id="more">Learn 10 more</button>` : ''}
+        <div class="menu-wrap">
+          <button class="icon-btn big" id="topic-menu" aria-haspopup="menu" aria-expanded="false" aria-label="More">⋯</button>
+          <div class="menu" id="topic-menu-list" role="menu" hidden>
+            <button role="menuitem" id="edit-topic">Topic settings</button>
+            <button role="menuitem" id="open-profile">Exam profile <span class="sub">${t.examProfile?.text ? 'on' : 'not set'}</span></button>
+            <button role="menuitem" id="edit-tree">${editTree ? 'Finish editing modules' : 'Edit modules'}</button>
+          </div>
+        </div>
       </div>
     </header>
-    <div class="panel">
-      <div class="mastery-line"><div class="big-pct">${pct(p.mastery.value)}</div>
-        <div class="grow">${bar(p.mastery.value)}<p class="sub">${p.mastery.mastered} of ${p.mastery.leaves} modules mastered · ${p.active} cards · ${t.deadline ? `exam ${fmtDate(t.deadline)}` : 'no exam date'}</p></div>${legend()}</div>
-      <p class="sub profile-line">${t.examProfile?.text ? 'Exam profile is on. New questions and cards follow it.' : 'No exam profile yet. Add sample exams so questions and cards match the real exam.'} <button class="linkish" id="open-profile">${t.examProfile?.text ? 'View or edit' : 'Add sample exams'}</button></p>
+    <div class="tp">
+      <div class="tp-line"><span class="tp-pct">${pct(p.mastery.value)}</span><span class="tp-text">mastered${examBit}</span></div>
+      ${bar(p.mastery.value)}
     </div>
     <div class="panel tree">
-      <div class="row between"><h3>Modules</h3><div class="row gap">${editTree ? '<button class="btn small" id="add-root">＋ Group</button>' : ''}<button class="btn small ghost" id="edit-tree">${editTree ? 'Done' : 'Edit'}</button></div></div>
-      ${rows || '<p class="sub">Nothing here yet. Click "Edit" to add modules.</p>'}
+      ${editTree ? `<div class="row between"><h3>Edit modules</h3><div class="row gap"><button class="btn small" id="add-root">＋ Group</button><button class="btn small primary" id="edit-done">Done</button></div></div>` : ''}
+      ${rows || '<p class="sub">Nothing here yet. Open the menu and choose "Edit modules" to add some.</p>'}
     </div>`;
 
-  $('#study').onclick = () => go(`#study-${t.id}`);
-  $('#edit-tree').onclick = () => { editTree = !editTree; rerender(); };
-  $('#edit-topic').onclick = () => editTopicModal(t);
-  $('#open-profile').onclick = () => editTopicModal(t, { openProfile: true });
-  $$('[data-show]').forEach((b) => (b.onclick = () => { shown.add(b.dataset.show); rerender(); }));
-  $$('[data-hide]').forEach((b) => (b.onclick = () => { shown.delete(b.dataset.hide); rerender(); }));
+  $('#study') && ($('#study').onclick = () => go(`#study-${t.id}`));
+  $('#more') && ($('#more').onclick = () => startAhead(t.id));
+  const menu = $('#topic-menu-list'), mbtn = $('#topic-menu');
+  const outside = (e) => { if (!menu.contains(e.target) && !mbtn.contains(e.target)) closeMenu(); };
+  const onKey = (e) => { if (e.key === 'Escape') { closeMenu(); mbtn.focus(); } };
+  function closeMenu() { menu.hidden = true; mbtn.setAttribute('aria-expanded', 'false'); document.removeEventListener('click', outside, true); document.removeEventListener('keydown', onKey); }
+  mbtn.onclick = () => {
+    if (!menu.hidden) return closeMenu();
+    menu.hidden = false; mbtn.setAttribute('aria-expanded', 'true');
+    document.addEventListener('click', outside, true); document.addEventListener('keydown', onKey);
+    menu.querySelector('button')?.focus();
+  };
+  $('#edit-topic').onclick = () => { closeMenu(); editTopicModal(t); };
+  $('#open-profile').onclick = () => { closeMenu(); editTopicModal(t, { openProfile: true }); };
+  $('#edit-tree').onclick = () => { closeMenu(); editTree = !editTree; rerender(); };
+  $('#edit-done') && ($('#edit-done').onclick = () => { editTree = false; rerender(); });
+  $$('[data-toggle]').forEach((b) => (b.onclick = () => { const g = b.dataset.toggle; open.has(g) ? open.delete(g) : open.add(g); rerender(); }));
   $('#add-root') && ($('#add-root').onclick = async () => { const n = await promptBox('New group', '', { ok: 'Add' }); if (n) { await M.addConcept(t.id, null, n.trim()); rerender(); } });
   $$('[data-move]').forEach((b) => (b.onclick = async () => { await M.moveConcept(b.dataset.move, Number(b.dataset.dir)); rerender(); }));
   $$('[data-rename]').forEach((b) => (b.onclick = async () => { const c = get('concepts', b.dataset.rename); const n = await promptBox('Rename', c.title); if (n) { await M.renameConcept(c.id, n.trim()); rerender(); } }));
@@ -1429,7 +1445,7 @@ function renderSettings() {
     const p = AI.presetOf(e), stt = statusOf(e), h = AI.health.get(e.id), open = ui.details.has(e.id);
     return `<div class="ai-row" data-id="${esc(e.id)}">
       <div class="ai-main">
-        <span class="dot ${stt.c}" aria-hidden="true"></span>
+        <span class="st-dot ${stt.c}" aria-hidden="true"></span>
         <div class="ai-name"><b>${esc(p.label)}</b><span class="sub ai-status">${esc(stt.t)}</span></div>
         <input class="ai-key" type="password" data-f="key" value="${esc(e.key)}" autocomplete="off" placeholder="Paste your key" aria-label="${esc(p.label)} key">
         <label class="switch" title="Switch on or off"><input type="checkbox" data-f="on" ${e.on !== false ? 'checked' : ''} aria-label="${esc(p.label)} on"></label>

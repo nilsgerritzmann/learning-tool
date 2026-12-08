@@ -103,8 +103,9 @@ def main():
 
             # ---------- profile editor ----------
             page.goto(BASE + f'#topic-{tid}')
-            page.wait_for_selector('#open-profile')
-            check('No exam profile yet' in page.inner_text('.profile-line'), 'topic page tells you there is no profile yet')
+            page.wait_for_selector('#topic-menu')
+            page.click('#topic-menu')
+            check('not set' in page.inner_text('#open-profile'), 'menu tells you there is no profile yet')
             page.click('#open-profile')
             page.wait_for_selector('#profile-text')
             check(page.input_value('#profile-text') == '', 'profile box starts empty')
@@ -124,10 +125,13 @@ def main():
             page.wait_for_selector('#modal', state='detached')
             saved = ev("""async (id) => { const S = await import('./js/store.js'); return S.get('topics', id).examProfile; }""", tid)
             check(saved['text'].endswith('Edited by hand.') and len(saved['sources']) == 1, 'edited profile is saved with its source')
-            page.wait_for_selector('.profile-line')
-            check('Exam profile is on' in page.inner_text('.profile-line'), 'topic page shows the profile is on')
+            page.wait_for_selector('#topic-menu')
+            page.click('#topic-menu')
+            check('on' in page.inner_text('#open-profile'), 'menu shows the profile is on')
+            page.keyboard.press('Escape')
 
             # second sample as a link: merges into the existing profile
+            page.click('#topic-menu')
             page.click('#open-profile')
             page.wait_for_selector('#profile-text')
             check('Edited by hand' in page.input_value('#profile-text'), 'profile is shown for editing')
