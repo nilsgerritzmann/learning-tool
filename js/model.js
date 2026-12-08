@@ -1,7 +1,7 @@
 // Actions that change data. Views call these; they write through to the store.
 import { put, putMany, del, delMany, all, get, uid } from './store.js';
 import { newSrs, rate, isNew } from './srs.js';
-import { PL300, UNIT_BASE } from './data/pl300.js';
+import { PL300, PL300_EXAM_PROFILE, UNIT_BASE } from './data/pl300.js';
 import { childrenOf } from './plan.js';
 
 const now = () => new Date().toISOString();
@@ -15,6 +15,22 @@ export async function createTopic({ name, goal = '', deadline = '' }) {
 
 export async function updateTopic(id, patch) {
   return put('topics', { ...get('topics', id), ...patch });
+}
+
+/** Save the exam profile of a topic. An empty text switches the profile off (and stops the PL-300 starter from coming back). */
+export async function setExamProfile(id, { text, sources }) {
+  const t = get('topics', id);
+  const prev = t.examProfile || {};
+  return put('topics', { ...t, examProfile: { text: (text || '').trim(), sources: sources ?? prev.sources ?? [], updatedAt: now() } });
+}
+
+/** Give PL-300 topics the starter profile once, if they have none. Returns true when something changed. */
+export async function seedExamProfiles() {
+  let changed = false;
+  for (const t of all('topics')) {
+    if (t.template === 'pl300' && !t.examProfile) { await setExamProfile(t.id, PL300_EXAM_PROFILE); changed = true; }
+  }
+  return changed;
 }
 
 export async function deleteTopic(id) {
@@ -32,7 +48,7 @@ export async function createPl300Topic(deadline) {
   // Two levels only: learning paths, and their modules as the concepts you study.
   // A module's units are kept as reading links, not as nodes of their own.
   const t = await createTopic({ name: PL300.name, goal: PL300.goal, deadline });
-  await put('topics', { ...t, template: 'pl300', treeVersion: 2 });
+  await put('topics', { ...t, template: 'pl300', treeVersion: 2, examProfile: { ...PL300_EXAM_PROFILE, updatedAt: now() } });
   const rows = [];
   PL300.paths.forEach((p, i) => {
     const pathNode = conceptRecord(t.id, null, p.t, i, { url: p.u });
@@ -216,6 +232,7 @@ export async function addQuizQuestions(topicId, questions) {
   const rows = questions.map((q) => ({
     id: uid(), topicId, conceptId: q.conceptId, type: 'mc', front: q.front, back: '',
     options: q.options, correct: q.correct, explanation: q.explanation || '', image: '',
+    ...(q.correctSet ? { correctSet: q.correctSet } : {}),
     sourceIds: [], status: 'active', origin: 'ai', srs: newSrs(), createdAt: now(),
   }));
   await putMany('cards', rows);

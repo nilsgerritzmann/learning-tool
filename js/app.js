@@ -4,6 +4,7 @@ import { all, get, settings, saveSettings } from './store.js';
 import * as M from './model.js';
 import * as P from './plan.js';
 import * as AI from './ai.js';
+import { correctSet, isMulti, isRight } from './exam.js';
 import { GRADES, Rating, preview, humanInterval, recall, isNew } from './srs.js';
 import { $, $$, esc, md, pct, fmtDate, relDue, bar, masteryColor, toast, modal, closeModal, confirmBox, promptBox, busy, attachSmartPaste } from './ui.js';
 import { platform, initPlatform, isArtifact, isWeb, canFetchPages, fetchPage, saveImage, downloadText, drawIcon } from './platform.js';
@@ -64,6 +65,7 @@ async function boot() {
 async function migrateTopics() {
   let changed = false;
   for (const t of all('topics')) if (await M.flattenUnits(t)) changed = true;
+  if (await M.seedExamProfiles()) changed = true;
   const noSrs = all('cards').filter((c) => c.type === 'mc' && !c.srs);
   for (const c of noSrs) await M.updateCard(c.id, { srs: (await import('./srs.js')).newSrs() });
   const drafts = all('cards').filter((c) => c.status === 'draft');
@@ -244,7 +246,7 @@ function startAhead(topicId) {
 }
 
 function newSession(topicId, queue, drill) {
-  return { topicId, queue, done: 0, total: queue.length, revealed: false, chosen: null, shownAt: Date.now(), undo: [], stats: { again: 0, ok: 0 }, drill, order: {} };
+  return { topicId, queue, done: 0, total: queue.length, revealed: false, chosen: null, picks: [], shownAt: Date.now(), undo: [], stats: { again: 0, ok: 0 }, drill, order: {} };
 }
 
 /** Minutes studied per day for the last 7 days (oldest first). */
@@ -471,6 +473,7 @@ function renderTopic(id) {
     <div class="panel">
       <div class="mastery-line"><div class="big-pct">${pct(p.mastery.value)}</div>
         <div class="grow">${bar(p.mastery.value)}<p class="sub">${p.mastery.mastered} of ${p.mastery.leaves} modules mastered · ${p.active} cards · ${t.deadline ? `exam ${fmtDate(t.deadline)}` : 'no exam date'}</p></div>${legend()}</div>
+      <p class="sub profile-line">${t.examProfile?.text ? 'Exam profile is on. New questions and cards follow it.' : 'No exam profile yet. Add sample exams so questions and cards match the real exam.'} <button class="linkish" id="open-profile">${t.examProfile?.text ? 'View or edit' : 'Add sample exams'}</button></p>
     </div>
     <div class="panel tree">
       <div class="row between"><h3>Modules</h3><div class="row gap">${editTree ? '<button class="btn small" id="add-root">＋ Group</button>' : ''}<button class="btn small ghost" id="edit-tree">${editTree ? 'Done' : 'Edit'}</button></div></div>
@@ -480,6 +483,7 @@ function renderTopic(id) {
   $('#study').onclick = () => go(`#study-${t.id}`);
   $('#edit-tree').onclick = () => { editTree = !editTree; rerender(); };
   $('#edit-topic').onclick = () => editTopicModal(t);
+  $('#open-profile').onclick = () => editTopicModal(t, { openProfile: true });
   $$('[data-show]').forEach((b) => (b.onclick = () => { shown.add(b.dataset.show); rerender(); }));
   $$('[data-hide]').forEach((b) => (b.onclick = () => { shown.delete(b.dataset.hide); rerender(); }));
   $('#add-root') && ($('#add-root').onclick = async () => { const n = await promptBox('New group', '', { ok: 'Add' }); if (n) { await M.addConcept(t.id, null, n.trim()); rerender(); } });
@@ -502,17 +506,74 @@ function editBtns(node) {
     <button class="icon danger" title="Delete" data-delete="${node.id}">✕</button></span>`;
 }
 
-function editTopicModal(t) {
+function editTopicModal(t, { openProfile = false } = {}) {
+  const prof = t.examProfile || {};
+  let sources = [...(prof.sources || [])];
+  let images = [];
+  const aiOn = AI.aiReady();
   const card = modal(`
     <h2>Topic settings</h2>
     <form class="form" id="tf">
       <label>Name <input name="name" value="${esc(t.name)}" required></label>
       <label>Goal <input name="goal" value="${esc(t.goal || '')}"></label>
       <label>Exam date <input type="date" name="deadline" value="${esc(t.deadline || '')}"></label>
+      <label>Exam profile <textarea name="profile" id="profile-text" rows="9" class="mono" placeholder="Question types, depth, wording style and frequent topics of the real exam. Add sample exams below and the AI writes it for you, or write it yourself.">${esc(prof.text || '')}</textarea>
+        <span class="hint">Short and editable. New scenario questions, mock exam questions and cards follow it. Questions you already have stay as they are.</span></label>
+      <details class="profile-add" ${openProfile || !prof.text ? 'open' : ''}>
+        <summary>Add a sample exam</summary>
+        <textarea id="profile-src" rows="5" placeholder="Paste a sample exam, a summary of one, or links (one per line). Screenshots work too."></textarea>
+        <div class="thumbs" id="profile-imgs"></div>
+        <div class="row between wrap gap"><span class="sub" id="profile-msg">${sources.length ? `Read so far: ${esc(sources.join(' · '))}` : ''}</span>
+          <button type="button" class="btn" id="profile-make" ${aiOn ? '' : 'disabled title="Needs an AI provider (Settings)"'}>${prof.text ? 'Read it and update the profile' : 'Read it and write the profile'}</button></div>
+      </details>
       <div class="row between"><button type="button" class="btn danger ghost" id="del-topic">Delete topic</button><div class="row gap"><button type="button" class="btn ghost" id="cancel">Cancel</button><button class="btn primary">Save</button></div></div>
-    </form>`);
+    </form>`, { wide: true });
   $('#cancel', card).onclick = closeModal;
-  $('#tf', card).onsubmit = async (e) => { e.preventDefault(); await M.updateTopic(t.id, Object.fromEntries(new FormData(e.target))); closeModal(); rerender(); };
+
+  const drawImgs = () => {
+    const el = $('#profile-imgs', card);
+    el.innerHTML = images.map((src, i) => `<span class="thumb"><img src="${esc(src)}" alt="pasted image"><button type="button" data-rm="${i}" title="Remove">✕</button></span>`).join('');
+    $$('[data-rm]', el).forEach((b) => (b.onclick = () => { images.splice(Number(b.dataset.rm), 1); drawImgs(); }));
+  };
+  const src = $('#profile-src', card);
+  attachSmartPaste(src, (img) => { images.push(img); drawImgs(); });
+  $('#profile-make', card).onclick = async (e) => {
+    const btn = e.currentTarget;
+    const msg = $('#profile-msg', card);
+    const raw = src.value.trim();
+    if (!raw && !images.length) return toast('Paste a sample exam, a summary or a link first.', { type: 'error' });
+    const lines = raw.split('\n').map((l) => l.trim()).filter(Boolean);
+    const links = lines.length && lines.length <= 6 && lines.every((l) => /^https?:\/\/\S+$/i.test(l)) ? lines : [];
+    if (links.length && !canFetchPages()) return toast(isWeb() ? 'Loading pages needs your Claude API key. Add it in Settings, or paste the text instead.' : 'Loading pages is not available here. Paste the text instead.', { type: 'error', ms: 7000 });
+    busy(btn, true, links.length ? 'Loading…' : 'Reading…');
+    try {
+      let text = raw;
+      const labels = [];
+      if (links.length) {
+        const pages = [];
+        for (const url of links) { const pg = await fetchPage(url); pages.push(`--- ${pg.title || url} ---\n${pg.text}`); labels.push(pg.title || url); }
+        text = pages.join('\n\n');
+        btn.innerHTML = '<span class="spin"></span>Reading…';
+      } else labels.push(raw ? `pasted text (${raw.length > 1000 ? `${Math.round(raw.length / 1000)}k` : raw.length} characters)` : 'screenshots');
+      const next = await AI.makeExamProfile({ topic: { ...t, name: $('[name=name]', card).value || t.name, goal: $('[name=goal]', card).value }, text, images, current: $('#profile-text', card).value });
+      $('#profile-text', card).value = next;
+      $('#profile-text', card).rows = Math.min(16, Math.max(9, next.split('\n').length + 1));
+      sources = [...sources, ...labels].slice(-12);
+      src.value = ''; images = []; drawImgs();
+      msg.textContent = 'Profile written. Check it, change what is off, then Save.';
+      btn.dataset.label = 'Read it and update the profile';
+    } catch (err) { toast(err.message, { type: 'error', ms: 7000 }); }
+    busy(btn, false);
+  };
+
+  $('#tf', card).onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    await M.updateTopic(t.id, { name: f.get('name').trim(), goal: f.get('goal').trim(), deadline: f.get('deadline') });
+    const text = f.get('profile').trim();
+    if (text !== (prof.text || '').trim() || sources.length !== (prof.sources || []).length) await M.setExamProfile(t.id, { text, sources });
+    closeModal(); rerender();
+  };
   $('#del-topic', card).onclick = async () => {
     if (await confirmBox(`Delete "${t.name}" with all modules, material, cards and history? This cannot be undone.`)) { await M.deleteTopic(t.id); go('#today'); }
   };
@@ -823,7 +884,7 @@ function bindSnippetActions() {
 }
 
 function cardFaceHtml(c) {
-  if (c.type === 'mc') return `<div class="md card-q">${md(c.front)}</div><ol class="opts">${c.options.map((o, i) => `<li class="${i === c.correct ? 'right' : ''}">${esc(o)}</li>`).join('')}</ol>${c.explanation ? `<div class="sub md">${md(c.explanation)}</div>` : ''}`;
+  if (c.type === 'mc') return `<div class="md card-q">${md(c.front)}</div><ol class="opts">${c.options.map((o, i) => `<li class="${correctSet(c).includes(i) ? 'right' : ''}">${esc(o)}</li>`).join('')}</ol>${c.explanation ? `<div class="sub md">${md(c.explanation)}</div>` : ''}`;
   return `<div class="md card-q">${md(c.front)}</div>${c.image ? `<img class="card-img" src="${esc(c.image)}" alt="">` : ''}<div class="md card-a">${md(c.back)}</div>`;
 }
 
@@ -863,8 +924,8 @@ function cardEditor({ concept, card, after = rerender }) {
     <form class="form" id="cf">
       <label>${mc ? 'Question' : 'Question'} <textarea name="front" rows="3" required autofocus>${esc(c.front)}</textarea><span class="hint">Markdown works. Paste a screenshot to put an image on the card.</span></label>
       <div id="img-slot"></div>
-      ${mc ? `${opts.map((o, i) => `<label class="opt"><input type="radio" name="correct" value="${i}" ${i === c.correct ? 'checked' : ''} title="Correct answer"><input name="opt${i}" value="${esc(o)}" placeholder="Option ${i + 1}"></label>`).join('')}
-        <span class="hint">The selected option is the correct one.</span>
+      ${mc ? `${opts.map((o, i) => `<label class="opt"><input type="checkbox" name="correct" value="${i}" ${correctSet(c).includes(i) ? 'checked' : ''} title="Correct answer"><input name="opt${i}" value="${esc(o)}" placeholder="Option ${i + 1}"></label>`).join('')}
+        <span class="hint">Tick the correct option. Tick several for a multiple-answer question.</span>
         <label>Explanation <textarea name="explanation" rows="2">${esc(c.explanation || '')}</textarea></label>`
         : `<label>Answer <textarea name="back" rows="4">${esc(c.back)}</textarea></label>`}
       <div class="row end gap"><button type="button" class="btn ghost" id="cancel">Cancel</button><button class="btn primary">Save</button></div>
@@ -884,9 +945,9 @@ function cardEditor({ concept, card, after = rerender }) {
     if (mc) {
       const options = opts.map((_, i) => (f.get(`opt${i}`) || '').trim());
       const filled = options.filter(Boolean);
-      const correctIdx = Number(f.get('correct') || 0);
-      if (filled.length < 2 || !options[correctIdx]) return toast('Give at least two options and mark a filled one as correct.', { type: 'error' });
-      data.options = filled; data.correct = filled.indexOf(options[correctIdx]); data.explanation = f.get('explanation').trim();
+      const ticked = f.getAll('correct').map(Number).filter((i) => options[i]).map((i) => options.slice(0, i).filter(Boolean).length).sort((a, b) => a - b);
+      if (filled.length < 2 || !ticked.length || ticked.length >= filled.length) return toast('Give at least two options and tick the correct one (not all of them).', { type: 'error' });
+      data.options = filled; data.correct = ticked[0]; data.correctSet = ticked.length > 1 ? ticked : null; data.explanation = f.get('explanation').trim();
     } else data.back = f.get('back').trim();
     await M.updateCard(c.id, data);
     closeModal();
@@ -968,19 +1029,23 @@ function drawStudy() {
   const fresh = isNew(card);
   const now = new Date();
   const mc = card.type === 'mc';
+  const multi = mc && isMulti(card);
+  const checked = mc && s.chosen != null;
+  const picks = checked ? s.chosen : (s.picks || []);
   let answer = '';
   if (mc) {
     const order = s.order[card.id] || (s.order[card.id] = shuffle([...card.options.keys()]));
-    const chosen = s.chosen;
+    const want = correctSet(card);
+    const ok = checked && isRight(card, picks);
     answer = `<ol class="mc">${order.map((oi, pos) => {
-      const st = chosen == null ? '' : oi === card.correct ? 'right' : oi === chosen ? 'wrong' : 'dim';
+      const st = checked ? (want.includes(oi) ? 'right' : picks.includes(oi) ? 'wrong' : 'dim') : (picks.includes(oi) ? 'picked' : '');
       const mark = st === 'right' ? '✓' : st === 'wrong' ? '✕' : 'ABCDEF'[pos];
-      return `<li><button class="mc-opt ${st}" data-opt="${oi}" ${chosen != null ? 'disabled' : ''}><span class="badge">${mark}</span><span>${esc(card.options[oi])}</span><kbd>${pos + 1}</kbd></button></li>`;
+      return `<li><button class="mc-opt ${st}" data-opt="${oi}" ${checked ? 'disabled' : ''}><span class="badge">${mark}</span><span>${esc(card.options[oi])}</span><kbd>${pos + 1}</kbd></button></li>`;
     }).join('')}</ol>
-    ${chosen != null ? `<div class="feedback ${chosen === card.correct ? 'ok' : 'bad'}"><b>${chosen === card.correct ? 'Correct.' : 'Not quite.'}</b> ${card.explanation ? `<span class="md inline">${md(card.explanation)}</span>` : ''}</div>` : ''}`;
+    ${checked ? `<div class="feedback ${ok ? 'ok' : 'bad'}"><b>${ok ? 'Correct.' : 'Not quite.'}</b> ${card.explanation ? `<span class="md inline">${md(card.explanation)}</span>` : ''}</div>` : ''}`;
   }
   let below = '';
-  if (mc) below = s.chosen != null ? `<button class="btn reveal-btn" id="continue">Continue <kbd>Space</kbd></button>` : '';
+  if (mc) below = checked ? `<button class="btn reveal-btn" id="continue">Continue <kbd>Space</kbd></button>` : multi ? `<button class="btn reveal-btn" id="check" ${picks.length ? '' : 'disabled'}>Check answer <kbd>Space</kbd></button>` : '';
   else if (!s.revealed) below = `<button class="btn reveal-btn" id="reveal">Show answer <kbd>Space</kbd></button>`;
   else {
     const intervals = preview(card.srs);
@@ -999,7 +1064,7 @@ function drawStudy() {
       <div class="study-stage">
         <div class="stack" aria-hidden="true"></div>
         <article class="study-card">
-          <div class="row between wrap gap"><a class="chip blue" href="#concept-${concept.id}">${esc(concept.title)}</a>${mc ? '<span class="chip yellow">Scenario</span>' : fresh ? '<span class="chip yellow">New card</span>' : ''}</div>
+          <div class="row between wrap gap"><a class="chip blue" href="#concept-${concept.id}">${esc(concept.title)}</a>${mc ? `<span class="chip yellow">Scenario</span>${multi ? '<span class="chip">Multiple answers</span>' : ''}` : fresh ? '<span class="chip yellow">New card</span>' : ''}</div>
           <div class="question md">${md(card.front)}</div>
           ${card.image ? `<img class="card-img" src="${esc(card.image)}" alt="">` : ''}
           ${!mc && s.revealed ? `<div class="answer md">${md(card.back)}</div>` : ''}
@@ -1011,12 +1076,13 @@ function drawStudy() {
     </div>`;
   s.cardId = card.id;
   $('#reveal') && ($('#reveal').onclick = reveal);
-  $('#continue') && ($('#continue').onclick = () => grade(s.chosen === card.correct ? Rating.Good : Rating.Again));
+  $('#continue') && ($('#continue').onclick = () => grade(isRight(card, s.chosen) ? Rating.Good : Rating.Again));
+  $('#check') && ($('#check').onclick = checkPicks);
   $$('[data-opt]').forEach((b) => (b.onclick = () => choose(Number(b.dataset.opt))));
   $$('[data-grade]').forEach((b) => (b.onclick = () => grade(Number(b.dataset.grade))));
   $('#undo') && ($('#undo').onclick = undo);
   $('#edit-cur').onclick = () => cardEditor({ concept, card, after: drawStudy });
-  $('#susp-cur').onclick = async () => { await M.updateCard(card.id, { status: 'suspended' }); s.queue.shift(); toast('Card suspended'); drawStudy(); };
+  $('#susp-cur').onclick = async () => { await M.updateCard(card.id, { status: 'suspended' }); s.queue.shift(); s.chosen = null; s.picks = []; toast('Card suspended'); drawStudy(); };
   $('#reset-cur').onclick = async () => { if (await confirmBox('Reset this card? It forgets its learning history and comes back as new.', { ok: 'Reset' })) { await M.resetCard(card.id); toast('Card reset'); drawStudy(); } };
 }
 
@@ -1024,7 +1090,18 @@ function reveal() { session.revealed = true; drawStudy(); }
 function choose(i) {
   const card = get('cards', session.cardId);
   if (session.chosen != null || card.type !== 'mc' || i >= card.options.length) return;
-  session.chosen = i; drawStudy();
+  if (isMulti(card)) {
+    const p = session.picks || (session.picks = []);
+    const k = p.indexOf(i);
+    if (k >= 0) p.splice(k, 1); else p.push(i);
+    return drawStudy();
+  }
+  session.chosen = [i]; drawStudy();
+}
+function checkPicks() {
+  const s = session;
+  if (!s || s.chosen != null || !s.picks?.length) return;
+  s.chosen = [...s.picks]; drawStudy();
 }
 
 async function grade(g) {
@@ -1037,7 +1114,7 @@ async function grade(g) {
   // cards due again within 20 minutes come back later in this session
   const card = get('cards', id);
   if (new Date(card.srs.due).getTime() - Date.now() < 20 * 60000) s.queue.splice(Math.min(s.queue.length, 4), 0, id);
-  s.revealed = false; s.chosen = null; s.shownAt = Date.now();
+  s.revealed = false; s.chosen = null; s.picks = []; s.shownAt = Date.now();
   delete s.order[id];
   drawStudy();
 }
@@ -1052,7 +1129,7 @@ async function undo() {
   s.queue.unshift(last.id);
   s.done--;
   if (last.g === Rating.Again) s.stats.again--; else s.stats.ok--;
-  s.revealed = false; s.chosen = null; s.shownAt = Date.now();
+  s.revealed = false; s.chosen = null; s.picks = []; s.shownAt = Date.now();
   drawStudy();
 }
 
@@ -1066,7 +1143,8 @@ function studyKeys(e) {
   if (card.type === 'mc') {
     const order = s.order[card.id] || [];
     if (s.chosen == null && /^[1-9]$/.test(e.key)) { const oi = order[Number(e.key) - 1]; if (oi != null) { e.preventDefault(); return choose(oi); } }
-    if (s.chosen != null && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); return grade(s.chosen === card.correct ? Rating.Good : Rating.Again); }
+    if (s.chosen == null && isMulti(card) && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); return checkPicks(); }
+    if (s.chosen != null && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); return grade(isRight(card, s.chosen) ? Rating.Good : Rating.Again); }
     return;
   }
   if (!s.revealed && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); return reveal(); }
@@ -1097,7 +1175,7 @@ function renderExam(topicId) {
   const full = Math.min(40, pool);
   view().innerHTML = `
     <header class="page-head"><div><p class="eyebrow">${esc(t.name)}</p><h1>Mock exam</h1>
-      <p class="sub">Mixed scenario questions from all modules, against the clock. You see the answers at the end, like in the real exam.</p></div>
+      <p class="sub">Mixed scenario questions from all modules, against the clock. You see the answers at the end, like in the real exam. ${t.examProfile?.text ? 'New questions follow your exam profile.' : `Add sample exams on the <a href="#topic-${t.id}">topic page</a> so new questions match the real exam.`}</p></div>
       ${topics.length > 1 ? `<select id="exam-topic" aria-label="Topic">${topics.map((x) => `<option value="${x.id}" ${x.id === t.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>` : ''}</header>
     <section class="stat-tiles">
       <div class="panel"><p class="sub">Questions available</p><p class="big">${pool}</p><p class="sub">from ${new Set(all('cards').filter((c) => P.isQuiz(c) && c.topicId === t.id && c.status === 'active').map((c) => c.conceptId)).size} modules</p></div>
@@ -1140,6 +1218,15 @@ function startExam(topicId, n) {
 }
 
 let examTimer = null;
+
+/** Pick an option in the mock exam: replaces the pick for one-answer questions, toggles it for multiple-answer ones. */
+function pickExam(card, oi) {
+  const q = quiz;
+  const cur = q.answers[card.id] || [];
+  q.answers[card.id] = isMulti(card) ? (cur.includes(oi) ? cur.filter((x) => x !== oi) : [...cur, oi]) : [oi];
+  drawExam();
+}
+const rightIn = (q, id) => { const c = get('cards', id); return !!c && isRight(c, q.answers[id]); };
 function tickExam() {
   if (!quiz || quiz.finished) { clearInterval(examTimer); return; }
   const left = quiz.limit - (Date.now() - quiz.start);
@@ -1154,7 +1241,7 @@ function drawExam() {
   if (q.finished) return drawExamResult();
   const card = get('cards', q.ids[q.i]);
   if (!card) { q.ids.splice(q.i, 1); q.order.splice(q.i, 1); if (!q.ids.length) { quiz = null; return renderExam(q.topicId); } q.i = Math.min(q.i, q.ids.length - 1); return drawExam(); }
-  const chosen = q.answers[card.id];
+  const chosen = q.answers[card.id] || [];
   setFocus(true);
   view().innerHTML = `
     <div class="study exam">
@@ -1165,17 +1252,18 @@ function drawExam() {
         <button class="btn small" id="finish">Finish</button>
       </div>
       <article class="study-card">
+        ${isMulti(card) ? '<div class="row"><span class="chip">Multiple answers</span></div>' : ''}
         <div class="question md">${md(card.front)}</div>
-        <ol class="mc">${q.order[q.i].map((oi, pos) => `<li><button class="mc-opt ${chosen === oi ? 'picked' : ''}" data-opt="${oi}"><span class="badge">${'ABCDEF'[pos]}</span><span>${esc(card.options[oi])}</span><kbd>${pos + 1}</kbd></button></li>`).join('')}</ol>
+        <ol class="mc">${q.order[q.i].map((oi, pos) => `<li><button class="mc-opt ${chosen.includes(oi) ? 'picked' : ''}" data-opt="${oi}"><span class="badge">${'ABCDEF'[pos]}</span><span>${esc(card.options[oi])}</span><kbd>${pos + 1}</kbd></button></li>`).join('')}</ol>
       </article>
       <div class="row between exam-nav">
         <button class="btn" id="prev" ${q.i ? '' : 'disabled'}>← Back</button>
         <button class="btn ghost ${q.flagged.has(card.id) ? 'flagged' : ''}" id="flag">${q.flagged.has(card.id) ? '⚑ Marked for review' : '⚐ Mark for review'}</button>
         <button class="btn primary" id="next">${q.i + 1 < q.ids.length ? 'Next →' : 'Review answers'}</button>
       </div>
-      <div class="exam-grid" aria-label="Questions">${q.ids.map((id, n) => `<button class="${n === q.i ? 'cur' : ''} ${q.answers[id] != null ? 'done' : ''} ${q.flagged.has(id) ? 'flag' : ''}" data-jump="${n}">${n + 1}</button>`).join('')}</div>
+      <div class="exam-grid" aria-label="Questions">${q.ids.map((id, n) => `<button class="${n === q.i ? 'cur' : ''} ${q.answers[id]?.length ? 'done' : ''} ${q.flagged.has(id) ? 'flag' : ''}" data-jump="${n}">${n + 1}</button>`).join('')}</div>
     </div>`;
-  $$('[data-opt]').forEach((b) => (b.onclick = () => { q.answers[card.id] = Number(b.dataset.opt); drawExam(); }));
+  $$('[data-opt]').forEach((b) => (b.onclick = () => pickExam(card, Number(b.dataset.opt))));
   $('#prev').onclick = () => { q.i--; drawExam(); };
   $('#next').onclick = () => { if (q.i + 1 < q.ids.length) { q.i++; drawExam(); } else confirmFinish(); };
   $('#flag').onclick = () => { q.flagged.has(card.id) ? q.flagged.delete(card.id) : q.flagged.add(card.id); drawExam(); };
@@ -1186,7 +1274,7 @@ function drawExam() {
 
 async function confirmFinish() {
   const q = quiz;
-  const open = q.ids.filter((id) => q.answers[id] == null).length;
+  const open = q.ids.filter((id) => !q.answers[id]?.length).length;
   const flagged = q.flagged.size;
   const msg = open || flagged ? `${open ? `${open} question${open === 1 ? ' is' : 's are'} unanswered. ` : ''}${flagged ? `${flagged} marked for review. ` : ''}Finish anyway?` : 'Finish and see your result?';
   if (await confirmBox(msg, { ok: 'Finish', danger: false })) finishExam();
@@ -1198,8 +1286,8 @@ async function finishExam() {
   q.finished = true;
   clearInterval(examTimer);
   q.minutes = Math.max(1, Math.round((Date.now() - q.start) / 60000));
-  q.right = q.ids.filter((id) => q.answers[id] === get('cards', id)?.correct).length;
-  for (const id of q.ids) if (q.answers[id] != null) await M.recordQuizAnswer(id, q.answers[id] === get('cards', id).correct);
+  q.right = q.ids.filter((id) => rightIn(q, id)).length;
+  for (const id of q.ids) if (q.answers[id]?.length && get('cards', id)) await M.recordQuizAnswer(id, rightIn(q, id));
   await M.saveMock(q.topicId, { n: q.ids.length, right: q.right, minutes: q.minutes });
   drawExamResult();
 }
@@ -1213,12 +1301,12 @@ function drawExamResult() {
     const c = get('cards', id);
     if (!c) continue;
     const e = byMod.get(c.conceptId) || { n: 0, right: 0 };
-    e.n++; if (q.answers[id] === c.correct) e.right++;
+    e.n++; if (rightIn(q, id)) e.right++;
     byMod.set(c.conceptId, e);
   }
   const mods = [...byMod.entries()].sort((a, b) => a[1].right / a[1].n - b[1].right / b[1].n);
   const weak = mods.filter(([, e]) => e.right < e.n).map(([cid]) => cid);
-  const missed = q.ids.filter((id) => q.answers[id] !== get('cards', id)?.correct);
+  const missed = q.ids.filter((id) => !rightIn(q, id));
   view().innerHTML = `
     <div class="exam-result">
       <section class="panel result-head ${share >= 0.7 ? 'pass' : 'fail'}">
@@ -1230,8 +1318,8 @@ function drawExamResult() {
         const c = get('cards', id);
         const a = q.answers[id];
         return `<div class="miss"><div class="md">${md(c.front)}</div>
-          <p class="sub">${a == null ? 'Not answered' : `Your answer: <s>${esc(c.options[a])}</s>`}</p>
-          <p><b>Right: ${esc(c.options[c.correct])}</b></p>${c.explanation ? `<div class="sub md">${md(c.explanation)}</div>` : ''}</div>`;
+          <p class="sub">${!a?.length ? 'Not answered' : `Your answer: <s>${a.map((i) => esc(c.options[i])).join(' · ')}</s>`}</p>
+          <p><b>Right: ${correctSet(c).map((i) => esc(c.options[i])).join(' · ')}</b></p>${c.explanation ? `<div class="sub md">${md(c.explanation)}</div>` : ''}</div>`;
       }).join('')}</section>` : ''}
     </div>`;
   const topicId = q.topicId;
@@ -1243,7 +1331,7 @@ function examKeys(e) {
   const q = quiz;
   if (!q || q.finished) return;
   const card = get('cards', q.ids[q.i]);
-  if (/^[1-9]$/.test(e.key)) { const oi = q.order[q.i][Number(e.key) - 1]; if (oi != null) { e.preventDefault(); q.answers[card.id] = oi; drawExam(); } }
+  if (/^[1-9]$/.test(e.key)) { const oi = q.order[q.i][Number(e.key) - 1]; if (oi != null) { e.preventDefault(); pickExam(card, oi); } }
   else if (e.key === 'ArrowRight' || e.key === 'Enter') { e.preventDefault(); if (q.i + 1 < q.ids.length) { q.i++; drawExam(); } }
   else if (e.key === 'ArrowLeft') { e.preventDefault(); if (q.i) { q.i--; drawExam(); } }
   else if (e.key === 'f' || e.key === 'F') { e.preventDefault(); q.flagged.has(card.id) ? q.flagged.delete(card.id) : q.flagged.add(card.id); drawExam(); }

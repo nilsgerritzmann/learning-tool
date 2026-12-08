@@ -512,3 +512,10 @@ body.focus #view { max-width: 820px; margin: 0 auto; padding-top: 20px; }
 .path-row { grid-template-columns: minmax(0, 1fr) 200px 130px 44px; }
 .path-row .sub { text-align: right; }
 @media (max-width: 760px) { .path-row { grid-template-columns: minmax(0, 1fr) 44px; } }
+
+/* ---------- exam profile ---------- */
+.profile-line { margin: 12px 0 0; display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
+.profile-add { border: 1px solid var(--line2); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.profile-add > summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--text2); }
+.profile-add[open] > summary { margin-bottom: 8px; }
+.profile-add[open] { gap: 10px; }

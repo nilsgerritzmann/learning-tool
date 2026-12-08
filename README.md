@@ -9,3 +9,17 @@ Open it at the GitHub Pages address of this repository and install it on your ph
 
 * Data lives on each device and syncs through your own Supabase project when you sign in (`js/config.js`).
 * AI and loading web pages use your own Claude API key, entered once per device in Settings.
+
+## Exam profile
+
+Each topic can have an exam profile: a short, editable text about the real exam (question types, depth, wording style, frequent topics).
+Open **Topic settings**, paste a sample exam, a summary of one or a link, and the AI writes or refines the profile. New scenario questions,
+mock exam questions and flashcards follow it. Questions that allow several correct answers are supported. PL-300 topics start with a profile
+written from the official practice assessment.
+
+## Tests
+
+* `node --test tests/exam.test.mjs` runs the logic tests.
+* `python3 tests/e2e.py` opens the app in headless Chromium with a faked Claude API and walks through the profile, the daily session, the mock exam and the card editor (needs Playwright with Chromium).
+
+This repository is the source of the app: there is no build step, the files are served as they are.

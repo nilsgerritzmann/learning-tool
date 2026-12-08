@@ -2,6 +2,7 @@
 // Everything AI-generated is returned to the caller as a draft; nothing is saved here.
 import { settings } from './store.js';
 import { platform, toBlob, blobToDataUrl } from './platform.js';
+import { profileBlock, normalizeQuestions, cleanProfile } from './exam.js';
 
 export class AIError extends Error {}
 
@@ -218,6 +219,7 @@ export async function makeCards({ topic, path, concept, text = '', images = [], 
   const system = `You write spaced-repetition flashcards for someone preparing for: ${topic.goal || topic.name}.
 ${CARD_RULES}
 ${DEPTH_RULES[depth] || DEPTH_RULES.core}
+${profileBlock(topic, 'cards')}
 Answer with JSON only, no commentary.`;
   const parts = [{ type: 'text', text: `Topic: ${topic.name}
 Position in the course: ${path.join(' > ')}
@@ -246,25 +248,22 @@ export async function generateQuiz({ topic, scope, cards, count = 8, existing = 
 Rules:
 - Write them like real certification exam items: a short scenario of 1 to 3 sentences (a company, a report, a data source, a requirement), then a question that asks what to do, which option to choose, or what will happen ("You need to..., what should you use?"). Never just ask for a definition or repeat a card's front.
 - Each question applies one of the knowledge cards below. Only test what the cards support.
-- Exactly 4 options. One is clearly correct. The 3 wrong options must be competitive: plausible, similar in length and style, ideally taken from neighbouring concepts in the list, so the learner has to know why they are wrong.
+- Single-answer question: exactly 4 options, one clearly correct. The 3 wrong options must be competitive: plausible, similar in length and style, ideally taken from neighbouring concepts in the list, so the learner has to know why they are wrong.
+- Multiple-answer question: only when the exam profile below asks for them. 5 or 6 options, 2 or 3 of them correct. The question says how many ("Select two.") or says "Select all answers that apply." The wrong options are just as competitive.
 - No "all of the above" or "none of the above". Do not put the answer in the question.
 - Explanation: one or two sentences on why the answer is right and why the closest wrong option is wrong.
-- Write in English. Answer with JSON only.`;
+- Write in English. Answer with JSON only.
+${profileBlock(topic, 'questions')}`;
   const text = `Scope: ${scope}
-Write ${count} questions, each based on a different card where possible.
+Write ${count} questions, each based on a different card where possible.${topic?.examProfile?.text?.trim() ? ' If the profile gives a share of multiple-answer questions, make about that share multiple-answer, rounded up (30% of 3 questions is 1).' : ''}
 ${existing.length ? `Avoid repeating these existing questions:\n${existing.slice(0, 40).map((q) => `- ${q}`).join('\n')}\n` : ''}
 JSON format: {"questions":[{"card":3,"question":"...","options":["...","...","...","..."],"correct":0,"explanation":"..."}]}
+For a multiple-answer question "correct" is a list of option numbers, for example [1,3]. Option numbers start at 0.
 
 Knowledge cards:
 ${list.slice(0, 60000)}`;
-  const data = parseJson(await complete({ system, parts: [{ type: 'text', text }], maxTokens: 4000, json: true }));
-  return (Array.isArray(data) ? data : data.questions || [])
-    .filter((q) => q && q.question && Array.isArray(q.options) && q.options.length >= 3)
-    .map((q) => {
-      const src = cards[(Number(q.card) || 1) - 1] || cards[0];
-      const options = q.options.slice(0, 4).map(String);
-      return { conceptId: src.conceptId, front: String(q.question), options, correct: Math.min(Math.max(0, Number(q.correct) || 0), options.length - 1), explanation: String(q.explanation || '') };
-    });
+  const data = parseJson(await complete({ system, parts: [{ type: 'text', text }], maxTokens: 4500, json: true }));
+  return normalizeQuestions(Array.isArray(data) ? data : data.questions, cards);
 }
 
 /** Merge all material of a concept into one clean study note (markdown). */
@@ -288,4 +287,28 @@ export async function routeSnippet({ topic, text, images = [], concepts }) {
   const data = parseJson(await complete({ system, parts, maxTokens: 300, json: true, tier: 'quick' }));
   const hit = concepts.find((c) => c.id === data.conceptId);
   return hit ? { conceptId: hit.id, reason: data.reason || '' } : null;
+}
+
+/**
+ * Read sample exams once and write a short exam profile (question types, depth, wording style, frequent topics).
+ * text: pasted exam text or a summary of it. current: the profile so far, which is refined rather than replaced.
+ * Returns the profile text as a draft.
+ */
+export async function makeExamProfile({ topic, text = '', images = [], current = '' }) {
+  const system = `You study sample exams and write a short exam profile. Another AI uses it later to write practice questions and flashcards that match the real exam.
+Write in English as plain text with no preface. Use exactly these four parts. Each part is its label on its own line, then 2 to 5 short bullet lines starting with "- ":
+Question types
+How the questions are formatted (single answer, multiple answer, case study, calculation, open question and so on), their rough share if the material shows it, and how one question is built.
+Depth
+What is tested (which function or setting solves a problem, applying a rule, recalling a fact, working out a number) and how much detail is needed. A flashcard writer reads this to decide how deep to go.
+Wording style
+How long the setup is, typical phrases and verbs, and how answers and explanations look.
+Frequent topics
+The areas that come up most often.
+Stay under 180 words. State only what the material shows. If a part cannot be told from the material, leave it out. Never copy questions from the material.${current.trim() ? '\nA profile exists already. Merge what the new material shows into it: keep what still holds, correct what the new material contradicts, add what is new. Output the complete updated profile.' : ''}`;
+  const parts = [{ type: 'text', text: `Topic: ${topic.name}${topic.goal ? `\nGoal: ${topic.goal}` : ''}${current.trim() ? `\n\n--- Current profile ---\n${current.trim()}` : ''}\n\n--- Sample exam material ---\n${(text || '(see the images)').slice(0, 60000)}` }];
+  images.slice(0, 8).forEach((dataUrl) => parts.push({ type: 'image', dataUrl }));
+  const out = cleanProfile(await complete({ system, parts, maxTokens: 900 }));
+  if (!out) throw new AIError('Claude gave no profile. Try again with more of the exam.');
+  return out;
 }
