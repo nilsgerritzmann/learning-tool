@@ -35,7 +35,22 @@ async function boot() {
     });
     await Promise.race([initSync().catch((e) => console.error(e)), new Promise((r) => setTimeout(r, 3000))]);
     onRemoteChange(() => migrateTopics().catch((e) => console.error(e)));
-    if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+    if ('serviceWorker' in navigator && location.protocol === 'https:') {
+      // A new version takes over as soon as it is downloaded: reload once to show it,
+      // unless you are in the middle of studying (then it shows on the next open).
+      const hadController = !!navigator.serviceWorker.controller;
+      let reloading = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (!hadController || reloading) return;
+        if (session || quiz || $('#modal')) { toast('A new version is ready. It loads the next time you open the app.'); return; }
+        reloading = true;
+        location.reload();
+      });
+      navigator.serviceWorker.register('sw.js').then((reg) => {
+        // look for updates whenever the app comes back to the front
+        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+      }).catch(() => {});
+    }
   }
   await migrateTopics().catch((e) => console.error(e));
   window.addEventListener('hashchange', route);
