@@ -2,7 +2,7 @@
 // Local data stays the source of truth on each device; every change is queued in an outbox
 // and pushed, and changes from other devices are pulled by their server timestamp.
 // Conflicts: the last write wins, per record.
-import { state, all, onLocalChange, applyRemote, STORES } from './store.js';
+import { state, all, onLocalChange, applyRemote, STORES, stripSecrets, keepSecrets } from './store.js';
 import { CONFIG } from './config.js';
 
 const OUT_KEY = 'lt-outbox';
@@ -106,7 +106,7 @@ function rowFor(store, id) {
   const rec = state[store].get(id);
   if (!rec) return { user_id: userId, store, id, data: null, deleted: true };
   let data = rec;
-  if (store === 'settings' && rec.id === 'app') data = { ...rec, value: { ...rec.value, claudeKey: '' } };
+  if (store === 'settings' && rec.id === 'app') data = stripSecrets(rec);
   return { user_id: userId, store, id, data, deleted: false };
 }
 
@@ -137,7 +137,7 @@ async function pullNow() {
       if (outbox.has(`${row.store}|${row.id}`)) continue; // a newer local change wins and is pushed next
       const local = state[row.store]?.get(row.id);
       if (row.deleted) { if (local) { await applyRemote(row.store, { id: row.id }, true); changed++; } }
-      else if (JSON.stringify(local) !== JSON.stringify(row.store === 'settings' ? { ...row.data, value: { ...row.data.value, claudeKey: local?.value?.claudeKey || '' } } : row.data)) {
+      else if (JSON.stringify(local) !== JSON.stringify(row.store === 'settings' && row.id === 'app' ? keepSecrets(row.data, local) : row.data)) {
         await applyRemote(row.store, row.data, false); changed++;
       }
       if (row.updated_at > newest) newest = row.updated_at;

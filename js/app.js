@@ -374,7 +374,7 @@ function renderWelcome() {
         </form>
       </div>
       <p class="sub">Or <a href="#new">create your own topic</a> from an outline.</p>
-      ${AI.aiReady() ? '' : `<p class="sub">Tip: add your Claude API key in <a href="#settings">Settings</a> so the AI can write your cards.</p>`}
+      ${AI.aiReady() ? '' : `<p class="sub">Tip: add a free Gemini key in <a href="#settings">Settings</a> so the AI can write your cards.</p>`}
     </div>`;
   $('#pl300').onsubmit = async (e) => {
     e.preventDefault();
@@ -544,7 +544,7 @@ function editTopicModal(t, { openProfile = false } = {}) {
     if (!raw && !images.length) return toast('Paste a sample exam, a summary or a link first.', { type: 'error' });
     const lines = raw.split('\n').map((l) => l.trim()).filter(Boolean);
     const links = lines.length && lines.length <= 6 && lines.every((l) => /^https?:\/\/\S+$/i.test(l)) ? lines : [];
-    if (links.length && !canFetchPages()) return toast(isWeb() ? 'Loading pages needs your Claude API key. Add it in Settings, or paste the text instead.' : 'Loading pages is not available here. Paste the text instead.', { type: 'error', ms: 7000 });
+    if (links.length && !canFetchPages()) return toast(isWeb() ? 'Loading pages needs a Claude API key. Paste the text instead.' : 'Loading pages is not available here. Paste the text instead.', { type: 'error', ms: 7000 });
     busy(btn, true, links.length ? 'Loading…' : 'Reading…');
     try {
       let text = raw;
@@ -715,7 +715,7 @@ function openAdd({ conceptId = '', url = '' } = {}) {
         <form class="form" id="add-manual">
           <label>Question <textarea name="front" rows="2" required></textarea></label>
           <label>Answer <textarea name="back" rows="4" required></textarea></label>
-          <div class="row between wrap gap">${aiOn ? '<button type="button" class="btn link-btn" id="to-ai">← Let AI write cards</button>' : '<span class="sub">Add your Claude API key in Settings to let AI write cards.</span>'}
+          <div class="row between wrap gap">${aiOn ? '<button type="button" class="btn link-btn" id="to-ai">← Let AI write cards</button>' : '<span class="sub">Set up an AI in Settings to let it write cards.</span>'}
             <button class="btn primary">Save card</button></div>
         </form>`;
       $('#to-ai', body) && ($('#to-ai', body).onclick = () => { manual = false; draw(); });
@@ -764,7 +764,7 @@ function openAdd({ conceptId = '', url = '' } = {}) {
   };
   const isUrl = (v) => /^https?:\/\/\S+$/i.test((v || '').trim());
   const loadLink = async (link) => {
-    if (!canFetchPages()) { toast(isWeb() ? 'Loading pages needs your Claude API key. Add it in Settings, or copy the text in.' : 'Loading pages is not available here. Copy the text in instead.', { type: 'error', ms: 7000 }); return false; }
+    if (!canFetchPages()) { toast(isWeb() ? 'Loading pages needs a Claude API key. Copy the page text in instead.' : 'Loading pages is not available here. Copy the text in instead.', { type: 'error', ms: 7000 }); return false; }
     const ta = $('#add-text', box);
     const src = $('#add-source', box);
     src.innerHTML = '<span class="spin"></span> Loading the page…';
@@ -1199,7 +1199,7 @@ function renderExam(topicId) {
     let made = 0;
     for (const [i, c] of withCards.entries()) {
       btn.innerHTML = `<span class="spin"></span>${i + 1} of ${withCards.length}`;
-      try { made += (await writeScenarios(t, c, 3)).length; } catch (err) { toast(`${c.title}: ${err.message}`, { type: 'error', ms: 6000 }); if (err instanceof AI.AIError && /key|reach|provider|allowed/i.test(err.message)) break; }
+      try { made += (await writeScenarios(t, c, 3)).length; } catch (err) { toast(`${c.title}: ${err.message}`, { type: 'error', ms: 6000 }); if (err instanceof AI.AIError && /key|reach|provider|allowed|limit/i.test(err.message)) break; }
     }
     toast(`${made} questions written`, { type: 'ok' });
     renderExam(t.id);
@@ -1349,7 +1349,9 @@ function renderSettings() {
       <h3>AI provider</h3>
       <div class="seg">
         ${isArtifact() ? `<label><input type="radio" name="provider" value="builtin" ${s.provider === 'builtin' ? 'checked' : ''} ${platform.sample ? '' : 'disabled'}> Claude (your account)</label>` : `
-        <label><input type="radio" name="provider" value="claude" ${s.provider === 'claude' ? 'checked' : ''}> Claude API</label>
+        <label><input type="radio" name="provider" value="gemini" ${s.provider === 'gemini' ? 'checked' : ''}> Gemini (free key)</label>
+        <label><input type="radio" name="provider" value="oai" ${s.provider === 'oai' ? 'checked' : ''}> Groq, OpenRouter or other</label>
+        <label><input type="radio" name="provider" value="claude" ${s.provider === 'claude' ? 'checked' : ''}> Claude API (paid)</label>
         ${isWeb() ? '' : `<label><input type="radio" name="provider" value="ollama" ${s.provider === 'ollama' ? 'checked' : ''}> Local model (Ollama)</label>`}`}
         <label><input type="radio" name="provider" value="none" ${s.provider === 'none' ? 'checked' : ''}> No AI</label>
       </div>
@@ -1357,6 +1359,19 @@ function renderSettings() {
       ${isArtifact() ? '' : `<div class="prov prov-claude">
         <label>API key <input name="claudeKey" type="password" value="${esc(s.claudeKey)}" placeholder="sk-ant-…" autocomplete="off"><span class="hint">Stored only on this device. Never synced and never included in backups. Get one at console.anthropic.com${isWeb() ? ' and enter it once on each device' : ''}.</span></label>
         <label>Model <input name="claudeModel" value="${esc(s.claudeModel)}"><span class="hint">e.g. claude-sonnet-5-5 (good balance) or claude-haiku-5-5 (cheaper, faster)</span></label>
+      </div>
+      <div class="prov prov-gemini">
+        <label>Gemini key <input name="geminiKey" type="password" value="${esc(s.geminiKey)}" placeholder="AIza…" autocomplete="off"><span class="hint">Free at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>. The free tier has a daily limit. Stored only on this device, never synced and never in backups.</span></label>
+        <label>Model <input name="geminiModel" value="${esc(s.geminiModel)}"><span class="hint">gemini-flash-latest is a good default. gemini-flash-lite-latest is faster and often has a higher free limit. Reads screenshots.</span></label>
+      </div>
+      <div class="prov prov-oai">
+        <label>Service <select name="oaiPreset">${Object.entries(AI.OAI_PRESETS).map(([k, v]) => `<option value="${k}" ${s.oaiPreset === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select></label>
+        <label>API key <input name="oaiKey" type="password" value="${esc(s.oaiKey)}" autocomplete="off"><span class="hint" id="oai-hint"></span></label>
+        <div class="grid2">
+          <label>Address <input name="oaiBase" value="${esc(s.oaiBase)}" placeholder="https://…/v1"></label>
+          <label>Model <input name="oaiModel" value="${esc(s.oaiModel)}"></label>
+        </div>
+        <span class="hint">Free models are fine for cards. Most of them cannot read screenshots, so paste text instead.</span>
       </div>
       <div class="prov prov-ollama">
         <label>Model <input name="ollamaModel" value="${esc(s.ollamaModel)}"><span class="hint">Any model you pulled with Ollama, e.g. llama3.1. For screenshots use a vision model such as llava. Needs the local helper.</span></label>
@@ -1379,11 +1394,24 @@ function renderSettings() {
     </section>`;
   const form = $('#sf');
   const syncProv = () => { const v = form.provider.value; $$('.prov').forEach((el) => (el.hidden = !el.classList.contains(`prov-${v}`))); };
-  form.addEventListener('change', syncProv); syncProv();
+  const oaiHint = () => {
+    const el = $('#oai-hint'); if (!el) return;
+    const p = AI.OAI_PRESETS[form.oaiPreset.value];
+    el.innerHTML = `${p?.keyUrl ? `Free key at <a href="${p.keyUrl}" target="_blank" rel="noopener">${esc(new URL(p.keyUrl).host)}</a>. ` : ''}Stored only on this device, never synced and never in backups.`;
+  };
+  form.addEventListener('change', (e) => {
+    syncProv();
+    if (e.target.name === 'oaiPreset') {
+      const p = AI.OAI_PRESETS[e.target.value];
+      if (p.base) { form.oaiBase.value = p.base; form.oaiModel.value = p.model; }
+      oaiHint();
+    }
+  });
+  syncProv(); oaiHint();
   const collect = () => {
     const f = Object.fromEntries(new FormData(form));
     const out = { ...f, dailyMaxMinutes: Number(f.dailyMaxMinutes), targetRetention: Number(f.targetRetention), masteryThreshold: Number(f.masteryThreshold) };
-    if ('claudeKey' in f) out.claudeKey = (f.claudeKey || '').trim();
+    for (const k of ['claudeKey', 'geminiKey', 'oaiKey', 'oaiBase', 'oaiModel', 'geminiModel']) if (k in f) out[k] = (f[k] || '').trim();
     return out;
   };
   form.onsubmit = async (e) => { e.preventDefault(); await saveSettings(collect()); toast('Settings saved', { type: 'ok' }); renderNav('settings'); };

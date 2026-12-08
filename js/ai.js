@@ -3,6 +3,7 @@
 import { settings } from './store.js';
 import { platform, toBlob, blobToDataUrl } from './platform.js';
 import { profileBlock, normalizeQuestions, cleanProfile } from './exam.js';
+import { checkCards, checkQuestions, keepGood, problemList } from './quality.js';
 
 export class AIError extends Error {}
 
@@ -40,10 +41,18 @@ export async function fetchPageViaClaude(url) {
   return { title: doc.title || '', text: String(src.data || '') };
 }
 
+export const OAI_PRESETS = {
+  groq: { label: 'Groq', base: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', keyUrl: 'https://console.groq.com/keys' },
+  openrouter: { label: 'OpenRouter', base: 'https://openrouter.ai/api/v1', model: 'openrouter/free', keyUrl: 'https://openrouter.ai/settings/keys' },
+  custom: { label: 'Other', base: '', model: '', keyUrl: '' },
+};
+
 export function aiReady() {
   const s = settings();
   if (s.provider === 'builtin') return !!platform.sample;
   if (s.provider === 'claude') return !!s.claudeKey;
+  if (s.provider === 'gemini') return !!s.geminiKey;
+  if (s.provider === 'oai') return !!(s.oaiKey && s.oaiBase && s.oaiModel);
   return s.provider === 'ollama';
 }
 
@@ -51,8 +60,95 @@ export function providerLabel() {
   const s = settings();
   if (s.provider === 'builtin') return 'Claude (your account)';
   if (s.provider === 'claude') return `Claude (${s.claudeModel})`;
+  if (s.provider === 'gemini') return `Gemini (${s.geminiModel})`;
+  if (s.provider === 'oai') return `${(OAI_PRESETS[s.oaiPreset] || OAI_PRESETS.custom).label} (${s.oaiModel})`;
   if (s.provider === 'ollama') return `Ollama (${s.ollamaModel})`;
   return 'no AI';
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const LIMIT_MSG = (name) => `The free limit of ${name} is used up for now. Wait a minute and try again. If the daily limit is reached, it resets tomorrow.`;
+
+/** Seconds to wait from a 429 answer, or null. */
+function retryAfter(res, body) {
+  const h = Number(res.headers.get('retry-after'));
+  if (Number.isFinite(h) && h > 0) return h;
+  const d = (body?.error?.details || []).find((x) => String(x['@type'] || '').includes('RetryInfo'))?.retryDelay;
+  const n = parseFloat(d);
+  return Number.isFinite(n) ? n : null;
+}
+
+// Google Gemini (free key from aistudio.google.com)
+async function callGemini({ system, parts, maxTokens, json }, attempt = 0) {
+  const s = settings();
+  const user = parts.map((p) => {
+    if (p.type === 'image') {
+      const [head, data] = p.dataUrl.split(',');
+      return { inline_data: { mime_type: head.match(/data:(.*?);/)?.[1] || 'image/png', data } };
+    }
+    return { text: p.text };
+  });
+  const generationConfig = { maxOutputTokens: Math.min(32000, maxTokens + 8000), temperature: json ? 0.4 : 0.6 };
+  if (json) generationConfig.responseMimeType = 'application/json';
+  let res;
+  try {
+    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(s.geminiModel || 'gemini-flash-latest')}:generateContent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': s.geminiKey },
+      body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: user }], generationConfig }),
+    });
+  } catch { throw new AIError('Could not reach Gemini. Check your internet connection.'); }
+  const body = await res.json().catch(() => ({}));
+  if (res.status === 429) {
+    const wait = retryAfter(res, body);
+    if (!attempt && wait != null && wait <= 30) { await sleep(wait * 1000 + 500); return callGemini({ system, parts, maxTokens, json }, 1); }
+    throw new AIError(LIMIT_MSG('Gemini'));
+  }
+  if (!res.ok) throw new AIError(`Gemini error ${res.status}: ${body?.error?.message || res.statusText}`);
+  const cand = body.candidates?.[0];
+  const text = (cand?.content?.parts || []).filter((p) => p.text && !p.thought).map((p) => p.text).join('');
+  if (!text) {
+    if (body.promptFeedback?.blockReason || cand?.finishReason === 'SAFETY') throw new AIError('Gemini declined this request. Change the material and try again.');
+    if (cand?.finishReason === 'MAX_TOKENS') throw new AIError('Gemini ran out of room for the answer. Try again with less material.');
+    throw new AIError('Gemini gave no answer. Try again.');
+  }
+  return text;
+}
+
+// Any OpenAI-compatible API: Groq, OpenRouter and others
+async function callOai({ system, parts, maxTokens, json }, attempt = 0) {
+  const s = settings();
+  const name = (OAI_PRESETS[s.oaiPreset] || OAI_PRESETS.custom).label;
+  const hasImages = parts.some((p) => p.type === 'image');
+  const content = hasImages
+    ? parts.map((p) => (p.type === 'image' ? { type: 'image_url', image_url: { url: p.dataUrl } } : { type: 'text', text: p.text }))
+    : parts.map((p) => p.text).join('\n\n');
+  const payload = { model: s.oaiModel, max_tokens: maxTokens + 4000, temperature: json ? 0.4 : 0.6, messages: [{ role: 'system', content: system }, { role: 'user', content }] };
+  if (json) payload.response_format = { type: 'json_object' };
+  let res;
+  try {
+    res = await fetch(`${s.oaiBase.replace(/\/$/, '')}/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${s.oaiKey}` },
+      body: JSON.stringify(payload),
+    });
+  } catch { throw new AIError(`Could not reach ${name}. Check your internet connection and the address in Settings.`); }
+  const body = await res.json().catch(() => ({}));
+  const msg = body?.error?.message || res.statusText;
+  if (res.status === 429) {
+    const wait = retryAfter(res, body);
+    if (!attempt && wait != null && wait <= 30) { await sleep(wait * 1000 + 500); return callOai({ system, parts, maxTokens, json }, 1); }
+    throw new AIError(LIMIT_MSG(name));
+  }
+  if (res.status === 400 && !attempt && (json || hasImages)) {
+    // some models refuse JSON mode or images: try once more as plain text
+    if (hasImages && /image|vision|multimodal|content/i.test(msg)) throw new AIError(`${name} (${s.oaiModel}) cannot read screenshots. Paste the text instead, or use Gemini for screenshots.`);
+    return callOai({ system, parts, maxTokens, json: false }, 1);
+  }
+  if (!res.ok) throw new AIError(`${name} error ${res.status}: ${msg}`);
+  const text = body.choices?.[0]?.message?.content || '';
+  if (!text) throw new AIError(`${name} gave no answer. Try again.`);
+  return text;
 }
 
 // parts: [{type:'text', text}, {type:'image', dataUrl}]
@@ -147,6 +243,14 @@ export async function complete({ system, parts, maxTokens = 4000, json = false, 
     if (!s.claudeKey) throw new AIError('Add your Claude API key in Settings first.');
     return callClaude({ system, parts, maxTokens });
   }
+  if (s.provider === 'gemini') {
+    if (!s.geminiKey) throw new AIError('Add your Gemini key in Settings first.');
+    return callGemini({ system, parts, maxTokens, json });
+  }
+  if (s.provider === 'oai') {
+    if (!s.oaiKey) throw new AIError('Add your API key in Settings first.');
+    return callOai({ system, parts, maxTokens, json });
+  }
   if (s.provider === 'ollama') return callOllama({ system, parts, json });
   throw new AIError('No AI provider is set up. Choose one in Settings.');
 }
@@ -166,6 +270,36 @@ export function parseJson(text) {
 }
 
 // ---------- tasks ----------
+
+/**
+ * Ask for JSON, read it, check the items, and if the check finds problems send them back once for a fix.
+ * A request is only spent on the fix when something is wrong, so free limits last.
+ * read(data) -> items, check(items) -> problems (see quality.js). Returns the items without hard problems.
+ */
+async function jsonTask({ system, parts, maxTokens, tier = 'default', read, check }) {
+  const ask = async (extra) => {
+    const all = extra ? [...parts, { type: 'text', text: extra }] : parts;
+    const raw = await complete({ system, parts: all, maxTokens, json: true, tier });
+    try { return parseJson(raw); }
+    catch {
+      const again = await complete({ system, parts: [...all, { type: 'text', text: `Your answer could not be read as JSON. Answer again with valid JSON only, in the format asked for, and nothing else.` }], maxTokens, json: true, tier });
+      return parseJson(again);
+    }
+  };
+  const first = read(await ask());
+  const problems = check(first);
+  if (!problems.length) return first;
+  let best = keepGood(first, problems);
+  try {
+    const fixed = read(await ask(`--- Your draft ---\n${JSON.stringify({ items: first }, null, 1).slice(0, 20000)}\n\n--- Problems found in the draft ---\n${problemList(problems)}\n\nFix every problem listed. Keep the items that had no problem as they are. Return the complete list again in the JSON format asked for above. Leave an item out only if it cannot be fixed.`));
+    const p2 = check(fixed);
+    const good = keepGood(fixed, p2);
+    if (good.length >= best.length) best = good;
+  } catch (e) {
+    if (!best.length) throw e;
+  }
+  return best;
+}
 
 function materialParts(snippets, maxChars = 60000) {
   const parts = [];
@@ -203,7 +337,15 @@ const CARD_RULES = `Rules for knowledge cards:
 - Prefer questions that check understanding: "what is", "when would you use", "what is the difference between", "what happens if".
 - Every card stands alone: never write "according to the text" or refer to the material.
 - Only use what the material says. If the material is empty, use well-established knowledge of the topic.
-- Write in English.`;
+- Write in English.
+
+Examples of good cards:
+{"front":"When does a fixed cost matter for a make-or-buy decision?","back":"Only when buying instead of making would avoid it."}
+{"front":"Why does depreciation lower taxes but not cash spent?","back":"It is an expense for tax purposes, but no cash leaves the company when it is booked."}
+Examples of bad cards and why:
+{"front":"What does the text say about costs?","back":"..."} (refers to the material and is vague)
+{"front":"Explain leverage.","back":"A long paragraph of 80 words..."} (not one idea, answer far too long)
+{"front":"Is depreciation a cash cost?","back":"No."} (yes/no question that gives the answer away)`;
 
 /**
  * Knowledge (recall) cards from material, at a chosen depth.
@@ -232,10 +374,13 @@ JSON format: {"cards":[{"front":"...","back":"..."}]}
 --- Material ---
 ${(text || '(no material given)').slice(0, 40000)}` }];
   images.forEach((dataUrl) => parts.push({ type: 'image', dataUrl }));
-  const data = parseJson(await complete({ system, parts, maxTokens: 2000, json: true }));
-  const list = (Array.isArray(data) ? data : data.cards || []).filter((c) => c && c.front && c.back);
+  const maxWords = exactly === 1 ? oneWords : depth === 'deep' ? 35 : 20;
   const max = exactly || d.range[1];
-  return list.slice(0, max).map((c) => ({ type: 'flashcard', front: String(c.front).trim(), back: String(c.back).trim() }));
+  const read = (data) => (Array.isArray(data) ? data : data.cards || data.items || [])
+    .filter((c) => c && (c.front || c.back))
+    .map((c) => ({ type: 'flashcard', front: String(c.front || '').trim(), back: String(c.back || '').trim() }));
+  const list = await jsonTask({ system, parts, maxTokens: 2000, read, check: (cards) => checkCards(cards, { maxWords, existing }) });
+  return list.slice(0, max);
 }
 
 /**
@@ -252,6 +397,9 @@ Rules:
 - Multiple-answer question: only when the exam profile below asks for them. 5 or 6 options, 2 or 3 of them correct. The question says how many ("Select two.") or says "Select all answers that apply." The wrong options are just as competitive.
 - No "all of the above" or "none of the above". Do not put the answer in the question.
 - Explanation: one or two sentences on why the answer is right and why the closest wrong option is wrong.
+- The correct option must not stand out: same length and style as the wrong ones, and its words are not in the question.
+Example of a good item:
+{"question":"Your company must choose between two machines. Machine A lasts 3 years, machine B lasts 6 years, and both will be replaced when they wear out. You need to compare them fairly. Which method should you use?","options":["Equivalent annual annuity of each machine","Net present value of each machine over its own life","Payback period of each machine","Internal rate of return of each machine"],"correct":0,"explanation":"The equivalent annual annuity puts both machines on a per-year basis, so different lives do not distort the result. Comparing NPVs over unequal lives favours the longer machine."}
 - Write in English. Answer with JSON only.
 ${profileBlock(topic, 'questions')}`;
   const text = `Scope: ${scope}
@@ -262,8 +410,8 @@ For a multiple-answer question "correct" is a list of option numbers, for exampl
 
 Knowledge cards:
 ${list.slice(0, 60000)}`;
-  const data = parseJson(await complete({ system, parts: [{ type: 'text', text }], maxTokens: 4500, json: true }));
-  return normalizeQuestions(Array.isArray(data) ? data : data.questions, cards);
+  const read = (data) => normalizeQuestions(Array.isArray(data) ? data : data.questions || data.items, cards);
+  return jsonTask({ system, parts: [{ type: 'text', text }], maxTokens: 4500, read, check: (qs) => checkQuestions(qs, { existing }) });
 }
 
 /** Merge all material of a concept into one clean study note (markdown). */

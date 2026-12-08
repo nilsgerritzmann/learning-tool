@@ -32,11 +32,8 @@ export async function applyRemote(store, rec, deleted) {
     return;
   }
   let r = rec;
-  if (store === 'settings' && rec.id === 'app') {
-    // the API key never leaves this device
-    const local = state.settings.get('app');
-    r = { ...rec, value: { ...rec.value, claudeKey: local?.value?.claudeKey || '' } };
-  }
+  // API keys never leave this device
+  if (store === 'settings' && rec.id === 'app') r = keepSecrets(rec, state.settings.get('app'));
   state[store].set(r.id, r);
   await backend?.put(store, [r]);
 }
@@ -207,9 +204,20 @@ export const all = (store) => [...state[store].values()];
 export const get = (store, id) => state[store].get(id);
 
 // ---- settings ----
+// API keys stay on the device: never synced, never in a backup.
+export const SECRET_KEYS = ['claudeKey', 'geminiKey', 'oaiKey'];
+export const stripSecrets = (rec) => ({ ...rec, value: { ...rec.value, ...Object.fromEntries(SECRET_KEYS.map((k) => [k, ''])) } });
+export const keepSecrets = (rec, local) => ({ ...rec, value: { ...rec.value, ...Object.fromEntries(SECRET_KEYS.map((k) => [k, local?.value?.[k] || ''])) } });
+
 export const DEFAULT_SETTINGS = {
-  provider: '',               // 'builtin' (Claude in the app) | 'claude' (API key) | 'ollama' | 'none'
+  provider: '',               // 'builtin' (Claude in the app) | 'claude' | 'gemini' | 'oai' (OpenAI-compatible) | 'ollama' | 'none'
   claudeKey: '',
+  geminiKey: '',
+  geminiModel: 'gemini-flash-latest',
+  oaiPreset: 'groq',
+  oaiBase: 'https://api.groq.com/openai/v1',
+  oaiKey: '',
+  oaiModel: 'openai/gpt-oss-120b',
   claudeModel: 'claude-sonnet-5-5',
   ollamaModel: 'llama3.1',
   dailyMaxMinutes: 60,
@@ -227,8 +235,8 @@ export function settings() {
     if (!['builtin', 'none'].includes(s.provider)) s.provider = platform.sample ? 'builtin' : 'none';
     s.claudeKey = '';
   } else if (platform.env === 'web') {
-    if (!['claude', 'none'].includes(s.provider)) s.provider = s.claudeKey ? 'claude' : 'none';
-  } else if (!['claude', 'ollama', 'none'].includes(s.provider)) s.provider = 'none';
+    if (!['claude', 'gemini', 'oai', 'none'].includes(s.provider)) s.provider = s.claudeKey ? 'claude' : s.geminiKey ? 'gemini' : 'none';
+  } else if (!['claude', 'gemini', 'oai', 'ollama', 'none'].includes(s.provider)) s.provider = 'none';
   return s;
 }
 
@@ -242,16 +250,16 @@ export async function saveSettings(patch) {
 export function exportAll() {
   const out = { app: 'learning-tool', version: 1, exportedAt: new Date().toISOString() };
   for (const s of STORES) out[s] = all(s);
-  out.settings = out.settings.map((r) => (r.id === 'app' ? { ...r, value: { ...r.value, claudeKey: '' } } : r));
+  out.settings = out.settings.map((r) => (r.id === 'app' ? stripSecrets(r) : r));
   return out;
 }
 
 export async function importAll(data) {
   if (!data || data.app !== 'learning-tool') throw new Error('This file is not a backup from this app.');
-  const keepKey = settings().claudeKey;
+  const keep = Object.fromEntries(SECRET_KEYS.map((k) => [k, settings()[k]]));
   await wipe();
   for (const s of STORES) if (Array.isArray(data[s]) && data[s].length) await putMany(s, data[s]);
-  if (keepKey) await saveSettings({ claudeKey: keepKey });
+  if (Object.values(keep).some(Boolean)) await saveSettings(keep);
   await flush();
 }
 
