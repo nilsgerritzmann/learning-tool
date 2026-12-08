@@ -34,27 +34,41 @@ async function boot() {
       rerender();
     });
     await Promise.race([initSync().catch((e) => console.error(e)), new Promise((r) => setTimeout(r, 3000))]);
+    onRemoteChange(() => migrateTopics().catch((e) => console.error(e)));
     if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   }
+  await migrateTopics().catch((e) => console.error(e));
   window.addEventListener('hashchange', route);
   setupDesktop();
   document.addEventListener('keydown', globalKeys);
-  $('#capture-btn').onclick = () => openCapture();
+  $('#capture-btn').onclick = () => openAdd();
   route();
+}
+
+/** One-time data updates: fold units into modules, give scenario questions a schedule. */
+async function migrateTopics() {
+  let changed = false;
+  for (const t of all('topics')) if (await M.flattenUnits(t)) changed = true;
+  const noSrs = all('cards').filter((c) => c.type === 'mc' && !c.srs);
+  for (const c of noSrs) await M.updateCard(c.id, { srs: (await import('./srs.js')).newSrs() });
+  const drafts = all('cards').filter((c) => c.status === 'draft');
+  if (drafts.length) await M.acceptCards(drafts.map((c) => c.id));
+  if (changed && !session && !quiz) rerender();
 }
 
 function route() {
   closeModal();
   setFocus(false);
   if (session && !location.hash.startsWith('#study')) session = null;
-  if (quiz && !location.hash.startsWith('#quiz')) quiz = null;
+  if (quiz && !location.hash.startsWith('#exam')) quiz = null;
   const h = decodeURIComponent(location.hash.slice(1));
   const cut = h.indexOf('-');
   let name = cut < 0 ? h : h.slice(0, cut);
   const id = cut < 0 ? '' : h.slice(cut + 1);
-  if (name === 'today') name = '';
+  if (name === 'today' || name === 'inbox') name = '';
+  if (name === 'quiz') name = 'exam';
   renderNav(name, id);
-  const views = { '': renderDashboard, topic: renderTopic, concept: renderConcept, inbox: renderInbox, study: renderStudy, quiz: renderQuiz, settings: renderSettings, new: renderNewTopic };
+  const views = { '': renderDashboard, topic: renderTopic, concept: renderConcept, study: renderStudy, exam: renderExam, settings: renderSettings, new: renderNewTopic };
   (views[name] || renderDashboard)(id);
   view().focus({ preventScroll: true });
   window.scrollTo(0, 0);
@@ -69,27 +83,25 @@ const ICONS = {
   today: '<path d="M4 11l8-7 8 7v9H4z"/>',
   topic: '<path d="M4 5h16M4 12h16M4 19h10"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
-  quiz: '<circle cx="12" cy="12" r="8"/><path d="M10 10a2 2 0 1 1 3 1.7c-.7.4-1 .8-1 1.6M12 16.5v.5"/>',
+  quiz: '<path d="M7 3h10v18H7z"/><path d="M10 8h4M10 12h4M10 16h2"/>',
   inbox: '<path d="M4 13l3-8h10l3 8v6H4zM4 13h5l1 2h4l1-2h5"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>',
 };
 const icon = (k, size = 18) => `<svg class="ic" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[k]}</svg>`;
 
 function renderNav(name, id) {
-  const drafts = all('cards').filter((c) => c.status === 'draft').length;
   const topics = all('topics').sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  const cur = ['topic', 'study', 'quiz'].includes(name) ? id : name === 'concept' ? get('concepts', id)?.topicId : '';
-  const due = topics.reduce((n, t) => { const p = P.topicPlan(t); return n + p.dueToday + p.newToday; }, 0);
-  const quizHref = `#quiz${cur || topics[0] ? `-${cur || topics[0].id}` : ''}`;
+  const cur = ['topic', 'study', 'exam'].includes(name) ? id : name === 'concept' ? get('concepts', id)?.topicId : '';
+  const due = topics.reduce((n, t) => n + dueNowCount(t), 0);
+  const examHref = `#exam${cur || topics[0] ? `-${cur || topics[0].id}` : ''}`;
   const topicHref = cur ? `#topic-${cur}` : topics[0] ? `#topic-${topics[0].id}` : '#new';
   $('#nav').innerHTML = `
     <a href="#today" class="${name === '' ? 'on' : ''}">${icon('today')}<span class="grow">Today</span>${due ? `<span class="pill">${due}</span>` : ''}</a>
     <div class="nav-label">Topics</div>
-    ${topics.map((t) => `<a href="#topic-${t.id}" class="${cur === t.id && name !== 'quiz' ? 'on' : ''}">${icon('topic')}<span class="ellipsis">${esc(t.name)}</span></a>`).join('')}
+    ${topics.map((t) => `<a href="#topic-${t.id}" class="${cur === t.id && name !== 'exam' ? 'on' : ''}">${icon('topic')}<span class="ellipsis">${esc(t.name)}</span></a>`).join('')}
     <a href="#new" class="${name === 'new' ? 'on' : ''} muted">${icon('plus')}New topic</a>
     <div class="nav-label">Practice</div>
-    <a href="${quizHref}" class="${name === 'quiz' ? 'on' : ''}">${icon('quiz')}Quiz</a>
-    <a href="#inbox" class="${name === 'inbox' ? 'on' : ''}">${icon('inbox')}<span class="grow">Inbox</span>${drafts ? `<span class="count">${drafts}</span>` : ''}</a>
+    <a href="${examHref}" class="${name === 'exam' ? 'on' : ''}">${icon('quiz')}Mock exam</a>
     <a href="#settings" class="${name === 'settings' ? 'on' : ''}">${icon('settings')}Settings</a>
     <div class="nav-foot"><div id="install-slot"></div><div id="save-status"></div>${AI.aiReady() ? `AI: ${esc(AI.providerLabel())}` : '<a href="#settings" class="warn-link">AI not set up</a>'}</div>`;
   const tab = (href, on, ic, label, extra = '') => `<a href="${href}" class="${on ? 'on' : ''}">${icon(ic, 22)}<span>${label}</span>${extra}</a>`;
@@ -97,9 +109,9 @@ function renderNav(name, id) {
     ${tab('#today', name === '', 'today', 'Today', due ? `<i class="dot-badge">${due > 99 ? '99+' : due}</i>` : '')}
     ${tab(topicHref, ['topic', 'concept', 'new'].includes(name), 'topic', 'Topics')}
     <button type="button" class="tab-add" id="tab-add" aria-label="Add knowledge">${icon('plus', 24)}</button>
-    ${tab(quizHref, name === 'quiz', 'quiz', 'Quiz')}
-    ${tab('#inbox', ['inbox', 'settings'].includes(name), 'inbox', 'Inbox', drafts ? `<i class="dot-badge">${drafts}</i>` : '')}`;
-  $('#tab-add').onclick = () => openCapture(name === 'concept' ? { conceptId: id } : {});
+    ${tab(examHref, name === 'exam', 'quiz', 'Exam')}
+    ${tab('#settings', name === 'settings', 'settings', 'Settings')}`;
+  $('#tab-add').onclick = () => openAdd(name === 'concept' ? { conceptId: id } : {});
   renderStatus(store.status);
   renderInstall();
 }
@@ -108,8 +120,8 @@ function globalKeys(e) {
   if (e.target.closest('input, textarea, select, [contenteditable]')) return;
   if ($('#modal')) { if (e.key === 'Escape') closeModal(); return; }
   if (session) return studyKeys(e);
-  if (quiz) return quizKeys(e);
-  if (e.key === 'c' && !e.metaKey && !e.ctrlKey) { e.preventDefault(); openCapture(); }
+  if (quiz) return examKeys(e);
+  if (e.key === 'c' && !e.metaKey && !e.ctrlKey) { e.preventDefault(); openAdd(name0()); }
 }
 
 const helperBanner = () => (isArtifact() || isWeb() || platform.helperOnline) ? storageBanner() : storageBanner() + `<div class="banner warn">The local helper is not running, so links and Ollama won't work. Start the app with <b>start.command</b> (Mac) or <b>start.bat</b> (Windows) instead of opening the file directly.</div>`;
@@ -179,6 +191,8 @@ function setupDesktop() {
 // =====================================================================
 // Dashboard
 // =====================================================================
+const name0 = () => (location.hash.startsWith('#concept-') ? { conceptId: decodeURIComponent(location.hash.slice(9)) } : {});
+
 function renderDashboard() {
   const topics = all('topics').sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   if (!topics.length) return renderWelcome();
@@ -193,26 +207,29 @@ function renderDashboard() {
     ${helperBanner()}
     <header class="page-head">
       <div><p class="eyebrow">${new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}</p><h1>Today</h1></div>
-      <button class="btn add-btn" id="dash-add">${icon('plus')} Add knowledge <kbd>C</kbd></button>
     </header>
     ${topics.map(topicHero).join('')}
     <section class="grid2">
       <div class="panel"><h3>Last 7 days</h3>
         <div class="stats"><div><b>${recent.length}</b><span>answers</span></div><div><b>${minutes}</b><span>minutes</span></div><div><b>${retention == null ? '–' : pct(retention)}</b><span>recall on reviews</span></div></div>
       </div>
-      <div class="panel"><h3>Weakest concepts</h3>${weakList(topics)}</div>
+      <div class="panel"><h3>Weakest modules</h3>${weakList(topics)}</div>
     </section>`;
-  $('#dash-add').onclick = () => openCapture();
   $$('[data-study]').forEach((b) => (b.onclick = () => go(`#study-${b.dataset.study}`)));
   $$('[data-drill]').forEach((b) => (b.onclick = () => startDrill(b.dataset.drill.split(','))));
   $$('[data-ahead]').forEach((b) => (b.onclick = () => startAhead(b.dataset.ahead)));
+  topics.forEach((t) => autoScenarios(t.id));
 }
 
 function startAhead(topicId) {
   const q = P.aheadQueue(get('topics', topicId), 10);
-  if (!q.length) return toast('No new cards left. Add knowledge and make cards first.');
-  session = { topicId, queue: q, done: 0, total: q.length, revealed: false, chosen: null, shownAt: Date.now(), undo: [], stats: { again: 0, ok: 0 }, drill: true };
+  if (!q.length) return toast('No new cards left. Add knowledge to a module first.');
+  session = newSession(topicId, q, true);
   go(`#study-${topicId}`);
+}
+
+function newSession(topicId, queue, drill) {
+  return { topicId, queue, done: 0, total: queue.length, revealed: false, chosen: null, shownAt: Date.now(), undo: [], stats: { again: 0, ok: 0 }, drill, order: {} };
 }
 
 /** Minutes studied per day for the last 7 days (oldest first). */
@@ -233,82 +250,86 @@ function weekMinutes(topicId) {
   return days.map((x) => ({ ...x, min: Math.round(x.ms / 60000), h: Math.max(4, Math.round((x.ms / max) * 100)) }));
 }
 
-function nextNewSource(t) {
-  const q = P.buildQueue(t);
-  const first = q.map((id) => get('cards', id)).find((c) => c && isNew(c));
-  if (!first) return '';
-  const c = get('concepts', first.conceptId);
-  const mod = c?.parentId ? get('concepts', c.parentId) : c;
-  return mod ? mod.title : '';
+/** Cards of today's session that can be answered right now (not the ones waiting for later today). */
+function dueNowCount(t) {
+  return P.buildQueue(t).filter((id) => { const c = get('cards', id); return c && (isNew(c) || new Date(c.srs.due).getTime() <= Date.now()); }).length;
+}
+
+/** When the next cards of a topic come back today, if none are due right now. */
+function nextDueToday(t) {
+  const eod = P.endOfDay().getTime();
+  const times = all('cards').filter((c) => c.topicId === t.id && c.status === 'active' && c.srs && !isNew(c))
+    .map((c) => new Date(c.srs.due).getTime()).filter((d) => d > Date.now() && d <= eod).sort((a, b) => a - b);
+  return times.length ? { at: new Date(times[0]), n: times.filter((d) => d - times[0] < 30 * 60000).length } : null;
 }
 
 function topicHero(t) {
   const p = P.topicPlan(t);
-  const todo = p.dueToday + p.newToday;
-  const qs = P.quizStats(P.leaves(t.id).map((l) => l.id));
-  const src = p.newToday ? nextNewSource(t) : '';
+  const dueNow = dueNowCount(t);
+  const later = dueNow ? null : nextDueToday(t);
+  const pool = P.quizStats(P.leaves(t.id).map((l) => l.id)).questions;
   const finish = p.newPerDay && p.projectedNew ? new Date(P.startOfDay().getTime() + Math.ceil(p.projectedNew / p.newPerDay) * 86400000) : null;
   let readiness;
   if (!p.realistic) readiness = `That plan needs about ${p.minutesPerDay} min a day, more than your ${settings().dailyMaxMinutes}. ${p.earliest ? `At ${settings().dailyMaxMinutes} min the earliest realistic date is <b>${fmtDate(p.earliest)}</b>.` : 'Reviews alone already fill the time.'}`;
   else if (!t.deadline) readiness = `Set an exam date in the topic settings to get a daily plan.`;
   else if (!p.projectedNew) readiness = `Every card is introduced. Keep up with the reviews until the exam.`;
-  else readiness = `${p.mastery.mastered} of ${p.mastery.leaves} concepts mastered. At ${p.newPerDay} new card${p.newPerDay === 1 ? '' : 's'} a day you are through ${finish ? `on <b>${fmtDate(finish)}</b>` : 'in time'}.`;
+  else readiness = `${p.mastery.mastered} of ${p.mastery.leaves} modules mastered. At ${p.newPerDay} new card${p.newPerDay === 1 ? '' : 's'} a day you are through ${finish ? `on <b>${fmtDate(finish)}</b>` : 'in time'}.`;
   const week = weekMinutes(t.id);
+  const parts = [p.dueToday && `${p.dueToday} review${p.dueToday === 1 ? '' : 's'}`, p.newToday && `${p.newToday} new`, p.scenariosToday && `${p.scenariosToday} scenario question${p.scenariosToday === 1 ? '' : 's'}`].filter(Boolean);
+  let main;
+  if (dueNow) {
+    main = `<h2>${dueNow} card${dueNow === 1 ? '' : 's'}<br><span class="hl">about ${Math.max(1, p.minutesToday)} min</span></h2>
+      <p class="hero-sub">${parts.join(' · ')}</p>`;
+  } else if (later) {
+    main = `<h2>All done<br><span class="hl">for now</span></h2>
+      <p class="hero-sub">${later.n} card${later.n === 1 ? '' : 's'} come${later.n === 1 ? 's' : ''} back at <b>${later.at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</b> for a quick check. New cards are recalled once more after a few minutes before they move out to days.</p>`;
+  } else {
+    main = `<h2>All done<br><span class="hl">for today</span></h2><p class="hero-sub">${p.newLeft ? `${p.newLeft} new cards are waiting if you want more.` : p.active ? 'Come back tomorrow for your reviews.' : 'Add knowledge to a module to get your first cards.'}</p>`;
+  }
   return `
   <section class="hero">
     <div class="hero-main">
       <p class="hero-meta"><a href="#topic-${t.id}">${esc(t.name)}</a>${t.deadline ? ` · exam ${fmtDate(t.deadline)} · ${p.daysLeft} days left` : ''}</p>
-      ${todo
-        ? `<h2>${todo} card${todo === 1 ? '' : 's'}<br><span class="hl">about ${Math.max(1, p.minutesToday)} min</span></h2>
-           <p class="hero-sub">${p.dueToday} review${p.dueToday === 1 ? '' : 's'} due and ${p.newToday} new${src ? ` from <b>${esc(src)}</b>` : ''}</p>`
-        : `<h2>All done<br><span class="hl">for today</span></h2><p class="hero-sub">${p.newLeft ? `${p.newLeft} new cards are waiting if you want more.` : p.active ? 'Come back tomorrow for your reviews.' : 'Add knowledge to a concept to get your first cards.'}</p>`}
+      ${main}
       <div class="row gap wrap hero-actions">
-        ${todo ? `<button class="btn hero-go" data-study="${t.id}">Start studying <kbd>Space</kbd></button>` : p.newLeft ? `<button class="btn hero-go" data-ahead="${t.id}">Learn 10 more</button>` : `<a class="btn hero-go" href="#topic-${t.id}">Open skill tree</a>`}
-        ${qs.questions ? `<a class="btn hero-ghost" href="#quiz-${t.id}">Quiz${qs.score == null ? '' : ` · ${pct(qs.score)}`}</a>` : ''}
-        ${p.drafts ? `<a class="btn hero-ghost" href="#inbox">${p.drafts} draft${p.drafts === 1 ? '' : 's'} waiting</a>` : ''}
+        ${dueNow ? `<button class="btn hero-go" data-study="${t.id}">Start studying <kbd>Space</kbd></button>` : p.newLeft ? `<button class="btn hero-go" data-ahead="${t.id}">Learn 10 more</button>` : `<button class="btn hero-go" onclick="document.querySelector('#capture-btn').click()">Add knowledge</button>`}
+        ${pool >= 5 ? `<a class="btn hero-ghost" href="#exam-${t.id}">Mock exam</a>` : ''}
       </div>
     </div>
     <div class="hero-side">
       <div class="row between"><span class="hero-label">Exam readiness</span><span class="hero-pct">${pct(p.mastery.value)}</span></div>
       <div class="hero-bar"><span style="width:${Math.round(p.mastery.value * 100)}%"></span></div>
       <p>${readiness}</p>
-      ${p.missingConcepts && p.projectedNew ? `<p class="hero-fine">Includes about ${Math.round(p.perConcept)} card${Math.round(p.perConcept) === 1 ? '' : 's'} for each of the ${p.missingConcepts} concept${p.missingConcepts === 1 ? '' : 's'} without cards yet.</p>` : ''}
+      ${p.missingConcepts && p.projectedNew ? `<p class="hero-fine">Includes an estimate of about ${p.estimatedMissing} cards for the ${p.missingConcepts} module${p.missingConcepts === 1 ? '' : 's'} you have not started.</p>` : ''}
       <div class="week" role="img" aria-label="Minutes studied in the last 7 days">${week.map((d) => `<div title="${d.min} min"><i style="height:${d.h}%"></i><span>${esc(d.label)}</span></div>`).join('')}</div>
     </div>
   </section>
   ${skillMap(t)}`;
 }
 
-/** Skill map: one column per top-level group, a tile per module with a square per concept. */
+/** Skill map: one row per learning path, one square per module. */
 function skillMap(t) {
   const tops = P.childrenOf(t.id, null);
   if (!tops.length) return '';
-  const hasKids = (n) => P.childrenOf(t.id, n.id).length > 0;
-  const cols = tops.map((top) => {
-    const kids = P.childrenOf(t.id, top.id);
-    if (!kids.length) return { name: '', tiles: [{ node: top, leaves: [top] }] };
-    if (kids.some(hasKids)) return { name: top.title, tiles: kids.map((k) => ({ node: k, leaves: P.descendantLeaves(k) })) };
-    return { name: '', tiles: [{ node: top, leaves: kids }] };
-  });
-  const tile = ({ node, leaves }) => {
-    const first = leaves.find((l) => !P.conceptMastery(l.id).mastered) || leaves[0];
-    return `<a class="tile" href="#concept-${first.id}"><span class="tile-name">${esc(node.title)}</span><span class="squares">${leaves.map((l) => { const m = P.conceptMastery(l.id); return `<i title="${esc(l.title)} · ${m.empty ? 'no cards' : pct(m.value)}" style="background:${masteryColor(m.value, m.empty)}"></i>`; }).join('')}</span></a>`;
-  };
+  const rows = tops.map((top) => {
+    const ls = P.descendantLeaves(top);
+    const v = ls.reduce((a, l) => a + P.conceptMastery(l.id).value, 0) / (ls.length || 1);
+    const started = ls.filter(isStarted).length;
+    return `<a class="path-row" href="#topic-${t.id}">
+      <span class="path-name">${esc(top.title)}</span>
+      <span class="squares">${ls.map((l) => { const m = P.conceptMastery(l.id); return `<i title="${esc(l.title)} · ${m.empty ? 'not started' : pct(m.value)}" style="background:${masteryColor(m.value, m.empty)}"></i>`; }).join('')}</span>
+      <span class="sub nowrap">${started ? `${started} of ${ls.length} started` : 'not started'}</span>
+      <span class="num">${pct(v)}</span></a>`;
+  }).join('');
   return `
   <section class="panel skillmap">
     <div class="row between wrap"><h2 class="h2">Skill map</h2>${legend()}</div>
-    <div class="skill-cols" style="--cols:${Math.min(5, cols.length)}">${cols.map((c) => `<div class="skill-col">${c.name ? `<p class="col-name">${esc(c.name)}</p>` : ''}${c.tiles.map(tile).join('')}</div>`).join('')}</div>
-    <div class="skill-compact">${cols.map((c) => {
-      const ls = c.tiles.flatMap((x) => x.leaves);
-      const v = ls.reduce((a, l) => a + P.conceptMastery(l.id).value, 0) / (ls.length || 1);
-      const first = ls.find((l) => !P.conceptMastery(l.id).mastered) || ls[0];
-      return `<a class="compact-row" href="${c.tiles.length > 1 || c.name ? `#topic-${t.id}` : `#concept-${first.id}`}"><span class="row between"><span class="tile-name">${esc(c.name || c.tiles[0].node.title)}</span><span class="sub">${pct(v)}</span></span><span class="squares">${ls.map((l) => { const m = P.conceptMastery(l.id); return `<i style="background:${masteryColor(m.value, m.empty)}"></i>`; }).join('')}</span></a>`;
-    }).join('')}</div>
+    <div class="paths">${rows}</div>
   </section>`;
 }
 
 function legend() {
-  return `<p class="legend"><span><i style="background:var(--empty)"></i>no cards</span><span><i style="background:var(--m1)"></i>learning</span><span><i style="background:var(--m2)"></i>getting there</span><span><i style="background:var(--m3)"></i>mastered</span></p>`;
+  return `<p class="legend"><span><i style="background:var(--empty)"></i>not started</span><span><i style="background:var(--m1)"></i>learning</span><span><i style="background:var(--m2)"></i>getting there</span><span><i style="background:var(--m3)"></i>mastered</span></p>`;
 }
 
 function weakList(topics) {
@@ -326,22 +347,22 @@ function renderWelcome() {
     ${helperBanner()}
     <div class="welcome">
       <h1>Learn any topic to mastery</h1>
-      <p class="sub">Build a skill tree, collect material per concept, turn it into cards, and let a daily plan carry you to your deadline.</p>
+      <p class="sub">Pick a topic, add what you read, turn it into cards, and let a daily plan carry you to your exam.</p>
       <div class="panel">
         <h2>Start with PL-300</h2>
-        <p>Creates the full Microsoft Learn course as your skill tree: 5 learning paths, 22 modules, every unit as a concept, linked to its page.</p>
+        <p>Creates the Microsoft Learn course as your skill map: 5 learning paths with 22 modules, each linked to its units on Learn.</p>
         <form id="pl300" class="row wrap gap">
           <label>Exam date <input type="date" name="deadline" value="${inSixWeeks}" required></label>
           <button class="btn primary">Create PL-300 topic</button>
         </form>
       </div>
       <p class="sub">Or <a href="#new">create your own topic</a> from an outline.</p>
-      ${AI.aiReady() ? '' : `<p class="sub">Tip: add your Claude API key in <a href="#settings">Settings</a> so the AI can write notes and cards.</p>`}
+      ${AI.aiReady() ? '' : `<p class="sub">Tip: add your Claude API key in <a href="#settings">Settings</a> so the AI can write your cards.</p>`}
     </div>`;
   $('#pl300').onsubmit = async (e) => {
     e.preventDefault();
     const t = await M.createPl300Topic(new FormData(e.target).get('deadline'));
-    toast('PL-300 skill tree created');
+    toast('PL-300 topic created');
     go(`#topic-${t.id}`);
   };
 }
@@ -353,18 +374,18 @@ function renderNewTopic() {
   const hasPl = all('topics').some((t) => t.name === 'PL-300 Power BI Data Analyst');
   view().innerHTML = `
     <header class="page-head"><h1>New topic</h1></header>
-    ${hasPl ? '' : `<div class="panel"><div class="row between wrap"><div><h3>PL-300 template</h3><p class="sub">The full Microsoft Learn course as a ready-made skill tree.</p></div><button class="btn" id="use-pl">Use template</button></div></div>`}
+    ${hasPl ? '' : `<div class="panel"><div class="row between wrap"><div><h3>PL-300 template</h3><p class="sub">The Microsoft Learn course as a ready-made skill map.</p></div><button class="btn" id="use-pl">Use template</button></div></div>`}
     <form class="panel form" id="new-topic">
       <label>Name <input name="name" required placeholder="e.g. IFRS 16 Leases" autofocus></label>
       <label>Goal <input name="goal" placeholder="e.g. Explain and apply IFRS 16 in a case interview"></label>
       <label>Deadline <input type="date" name="deadline"></label>
-      <label>Outline <span class="hint">One concept per line. Indent with spaces or tabs, or use Markdown headings and bullets. Leave empty to build the tree by hand.</span>
-        <textarea name="outline" rows="12" placeholder="# Recognition\n- Definition of a lease\n- Lease term\n# Measurement\n- Lease liability\n  - Discount rate\n- Right-of-use asset"></textarea></label>
+      <label>Outline <span class="hint">One line per chapter. Indent a line to put it inside the one above. Two levels are plenty. Leave empty to build it by hand.</span>
+        <textarea name="outline" rows="10" placeholder="# Recognition\n- Definition of a lease\n- Lease term\n# Measurement\n- Lease liability\n- Right-of-use asset"></textarea></label>
       <div class="row end"><button class="btn primary">Create topic</button></div>
     </form>`;
   $('#use-pl') && ($('#use-pl').onclick = async () => {
     const t = await M.createPl300Topic('');
-    toast('PL-300 skill tree created. Set the exam date in the topic.');
+    toast('PL-300 topic created. Set the exam date in the topic settings.');
     go(`#topic-${t.id}`);
   });
   $('#new-topic').onsubmit = async (e) => {
@@ -376,49 +397,52 @@ function renderNewTopic() {
 }
 
 // =====================================================================
-// Topic / skill tree
+// Topic: learning paths and their modules. Only started modules are shown.
 // =====================================================================
-const collapsed = new Set(JSON.parse(localStorage.getItem('collapsed') || '[]'));
-const saveCollapsed = () => { try { localStorage.setItem('collapsed', JSON.stringify([...collapsed])); } catch { /* ignore */ } };
+const shown = new Set(); // groups whose not-started modules are listed
 let editTree = false;
+const isStarted = (c) => all('cards').some((x) => x.conceptId === c.id) || all('snippets').some((s) => s.conceptId === c.id);
 
 function renderTopic(id) {
   const t = get('topics', id);
   if (!t) return go('#today');
   const p = P.topicPlan(t);
-  const tree = P.flatTree(t.id);
-  const kids = new Set(tree.filter((x) => x.node.parentId).map((x) => x.node.parentId));
-  const hidden = new Set();
-  for (const { node } of tree) if (collapsed.has(node.parentId) || hidden.has(node.parentId)) hidden.add(node.id);
+  const todo = P.buildQueue(t).length;
 
-  const rows = tree.filter(({ node }) => !hidden.has(node.id)).map(({ node, depth }) => {
-    const isGroup = kids.has(node.id);
-    const snippets = all('snippets').filter((s) => s.conceptId === node.id).length;
-    const cards = all('cards').filter((c) => c.conceptId === node.id && c.status !== 'suspended' && P.isKnowledge(c));
-    const m = isGroup ? P.nodeMastery(node) : P.conceptMastery(node.id);
-    const editBtns = editTree ? `<span class="tree-edit">
-        <button class="icon" title="Move up" data-move="${node.id}" data-dir="-1">↑</button>
-        <button class="icon" title="Move down" data-move="${node.id}" data-dir="1">↓</button>
-        <button class="icon" title="Rename" data-rename="${node.id}">✎</button>
-        <button class="icon" title="Add concept inside" data-addchild="${node.id}">＋</button>
-        <button class="icon danger" title="Delete" data-delete="${node.id}">✕</button></span>` : '';
-    if (isGroup) {
-      const open = !collapsed.has(node.id);
-      const leafCount = P.descendantLeaves(node).length;
-      return `<div class="tree-row group d${Math.min(depth, 3)}" style="--depth:${depth}">
-        <button class="twisty" data-toggle="${node.id}" aria-label="${open ? 'Collapse' : 'Expand'}">${open ? '▾' : '▸'}</button>
-        <span class="t-title">${esc(node.title)}</span>
-        <span class="t-meta">${m.mastered}/${leafCount} mastered${m.empty ? ` · ${m.empty} without cards` : ''}</span>
-        ${bar(m.value)}<span class="num">${pct(m.value)}</span>
-        ${editTree ? editBtns : `<span class="t-actions">${depth > 0 ? `<button class="btn small ghost" data-genmod="${node.id}" title="Generate draft cards for every concept in this module that has no cards yet">Cards for module</button>` : ''}${canFetchPages() && P.descendantLeaves(node).some((l) => l.url) && depth > 0 ? `<button class="btn small ghost" data-importmod="${node.id}" title="Fetch the text of every unit page in this module">Import units</button>` : ''}${node.url ? `<a class="btn small ghost" href="${esc(node.url)}" target="_blank" rel="noopener">Learn ↗</a>` : ''}</span>`}</div>`;
-    }
-    return `<div class="tree-row leaf" style="--depth:${depth}">
+  const leafRow = (node, depth) => {
+    const m = P.conceptMastery(node.id);
+    const cards = all('cards').filter((c) => c.conceptId === node.id && c.status !== 'suspended' && P.isKnowledge(c)).length;
+    const started = isStarted(node);
+    return `<div class="tree-row leaf ${started ? '' : 'idle'}" style="--depth:${depth}">
       <span class="dot" style="background:${masteryColor(m.value, m.empty)}"></span>
       <a class="t-title" href="#concept-${node.id}">${esc(node.title)}</a>
-      <span class="t-meta">${node.note ? '<span title="has a note">📝</span>' : ''}${snippets ? `<span title="material">◆ ${snippets}</span>` : ''}<span title="cards">▢ ${cards.length}</span></span>
-      ${bar(m.value, m.empty)}<span class="num">${m.empty ? '–' : pct(m.value)}</span>
-      ${editBtns}</div>`;
-  }).join('');
+      <span class="t-meta">${started ? `${cards} card${cards === 1 ? '' : 's'}` : node.units?.length ? `${node.units.length} units` : ''}</span>
+      ${started ? `${bar(m.value, m.empty)}<span class="num">${m.empty ? '–' : pct(m.value)}</span>` : '<span></span><span></span>'}
+      ${editTree ? editBtns(node) : '<span></span>'}</div>`;
+  };
+  const groupRows = (node, depth) => {
+    const kids = P.childrenOf(t.id, node.id);
+    const ls = P.descendantLeaves(node);
+    const started = ls.filter(isStarted).length;
+    const m = P.nodeMastery(node);
+    let html = `<div class="tree-row group d${Math.min(depth, 3)}" style="--depth:${depth}">
+      <span></span><span class="t-title">${esc(node.title)}</span>
+      <span class="t-meta">${started} of ${ls.length} started</span>
+      ${bar(m.value)}<span class="num">${pct(m.value)}</span>
+      ${editTree ? editBtns(node) : '<span></span>'}</div>`;
+    const leafKids = kids.filter((k) => !P.childrenOf(t.id, k.id).length);
+    const groupKids = kids.filter((k) => P.childrenOf(t.id, k.id).length);
+    const open = editTree || shown.has(node.id);
+    const visible = open ? leafKids : leafKids.filter(isStarted);
+    html += visible.map((k) => leafRow(k, depth + 1)).join('');
+    const hidden = leafKids.length - visible.length;
+    if (hidden) html += `<button class="tree-more" style="--depth:${depth + 1}" data-show="${node.id}">＋ ${hidden} not started</button>`;
+    else if (shown.has(node.id) && !editTree && leafKids.some((k) => !isStarted(k))) html += `<button class="tree-more" style="--depth:${depth + 1}" data-hide="${node.id}">Show started only</button>`;
+    html += groupKids.map((g) => groupRows(g, depth + 1)).join('');
+    return html;
+  };
+  const tops = P.childrenOf(t.id, null);
+  const rows = tops.map((n) => (P.childrenOf(t.id, n.id).length ? groupRows(n, 0) : leafRow(n, 0))).join('');
 
   view().innerHTML = `
     ${helperBanner()}
@@ -426,37 +450,41 @@ function renderTopic(id) {
       <div><p class="eyebrow">Topic</p><h1>${esc(t.name)}</h1><p class="sub">${esc(t.goal || '')}</p></div>
       <div class="row gap wrap">
         <button class="btn" id="edit-topic">Topic settings</button>
-        <button class="btn ${editTree ? 'primary' : ''}" id="edit-tree">${editTree ? 'Done editing' : 'Edit tree'}</button>
-        <a class="btn" href="#quiz-${t.id}">Quiz</a>
-        <button class="btn primary" id="study" ${p.dueToday + p.newToday ? '' : 'disabled'}>Study · ${p.dueToday + p.newToday}</button>
+        <button class="btn primary" id="study" ${todo ? '' : 'disabled'}>Study · ${todo}</button>
       </div>
     </header>
     <div class="panel">
       <div class="mastery-line"><div class="big-pct">${pct(p.mastery.value)}</div>
-        <div class="grow">${bar(p.mastery.value)}<p class="sub">${p.mastery.mastered} of ${p.mastery.leaves} concepts mastered · ${p.active} cards · ${t.deadline ? `exam ${fmtDate(t.deadline)}` : 'no exam date'}</p></div>${legend()}</div>
+        <div class="grow">${bar(p.mastery.value)}<p class="sub">${p.mastery.mastered} of ${p.mastery.leaves} modules mastered · ${p.active} cards · ${t.deadline ? `exam ${fmtDate(t.deadline)}` : 'no exam date'}</p></div>${legend()}</div>
     </div>
     <div class="panel tree">
-      <div class="row between"><h3>Skill tree</h3><div class="row gap"><button class="btn small ghost" id="expand-all">Expand all</button><button class="btn small ghost" id="collapse-all">Collapse all</button>${editTree ? '<button class="btn small" id="add-root">＋ Top-level node</button>' : ''}</div></div>
-      ${rows || '<p class="sub">The tree is empty. Click "Edit tree" to add concepts.</p>'}
+      <div class="row between"><h3>Modules</h3><div class="row gap">${editTree ? '<button class="btn small" id="add-root">＋ Group</button>' : ''}<button class="btn small ghost" id="edit-tree">${editTree ? 'Done' : 'Edit'}</button></div></div>
+      ${rows || '<p class="sub">Nothing here yet. Click "Edit" to add modules.</p>'}
     </div>`;
 
   $('#study').onclick = () => go(`#study-${t.id}`);
   $('#edit-tree').onclick = () => { editTree = !editTree; rerender(); };
   $('#edit-topic').onclick = () => editTopicModal(t);
-  $('#expand-all').onclick = () => { tree.forEach((x) => collapsed.delete(x.node.id)); saveCollapsed(); rerender(); };
-  $('#collapse-all').onclick = () => { tree.filter((x) => x.depth === 0).forEach((x) => collapsed.add(x.node.id)); saveCollapsed(); rerender(); };
-  $('#add-root') && ($('#add-root').onclick = async () => { const n = await promptBox('New top-level node', '', { ok: 'Add' }); if (n) { await M.addConcept(t.id, null, n.trim()); rerender(); } });
-  $$('[data-toggle]').forEach((b) => (b.onclick = () => { const k = b.dataset.toggle; collapsed.has(k) ? collapsed.delete(k) : collapsed.add(k); saveCollapsed(); rerender(); }));
+  $$('[data-show]').forEach((b) => (b.onclick = () => { shown.add(b.dataset.show); rerender(); }));
+  $$('[data-hide]').forEach((b) => (b.onclick = () => { shown.delete(b.dataset.hide); rerender(); }));
+  $('#add-root') && ($('#add-root').onclick = async () => { const n = await promptBox('New group', '', { ok: 'Add' }); if (n) { await M.addConcept(t.id, null, n.trim()); rerender(); } });
   $$('[data-move]').forEach((b) => (b.onclick = async () => { await M.moveConcept(b.dataset.move, Number(b.dataset.dir)); rerender(); }));
   $$('[data-rename]').forEach((b) => (b.onclick = async () => { const c = get('concepts', b.dataset.rename); const n = await promptBox('Rename', c.title); if (n) { await M.renameConcept(c.id, n.trim()); rerender(); } }));
-  $$('[data-addchild]').forEach((b) => (b.onclick = async () => { const n = await promptBox('New concept', '', { ok: 'Add' }); if (n) { await M.addConcept(t.id, b.dataset.addchild, n.trim()); collapsed.delete(b.dataset.addchild); rerender(); } }));
+  $$('[data-addchild]').forEach((b) => (b.onclick = async () => { const n = await promptBox('New module', '', { ok: 'Add' }); if (n) { await M.addConcept(t.id, b.dataset.addchild, n.trim()); rerender(); } }));
   $$('[data-delete]').forEach((b) => (b.onclick = async () => {
     const c = get('concepts', b.dataset.delete);
     const n = P.descendantLeaves(c).length;
-    if (await confirmBox(`Delete "${c.title}"${n > 1 ? ` and the ${n} concepts inside it` : ''}, with all its material and cards?`)) { await M.deleteConcept(c.id); rerender(); }
+    if (await confirmBox(`Delete "${c.title}"${n > 1 ? ` and the ${n} modules inside it` : ''}, with all its material and cards?`)) { await M.deleteConcept(c.id); rerender(); }
   }));
-  $$('[data-genmod]').forEach((b) => (b.onclick = () => generateForModule(get('concepts', b.dataset.genmod), b)));
-  $$('[data-importmod]').forEach((b) => (b.onclick = () => importModuleUnits(get('concepts', b.dataset.importmod), b)));
+}
+
+function editBtns(node) {
+  return `<span class="tree-edit">
+    <button class="icon" title="Move up" data-move="${node.id}" data-dir="-1">↑</button>
+    <button class="icon" title="Move down" data-move="${node.id}" data-dir="1">↓</button>
+    <button class="icon" title="Rename" data-rename="${node.id}">✎</button>
+    ${node.parentId ? '' : `<button class="icon" title="Add a module inside" data-addchild="${node.id}">＋</button>`}
+    <button class="icon danger" title="Delete" data-delete="${node.id}">✕</button></span>`;
 }
 
 function editTopicModal(t) {
@@ -465,63 +493,18 @@ function editTopicModal(t) {
     <form class="form" id="tf">
       <label>Name <input name="name" value="${esc(t.name)}" required></label>
       <label>Goal <input name="goal" value="${esc(t.goal || '')}"></label>
-      <label>Deadline <input type="date" name="deadline" value="${esc(t.deadline || '')}"></label>
+      <label>Exam date <input type="date" name="deadline" value="${esc(t.deadline || '')}"></label>
       <div class="row between"><button type="button" class="btn danger ghost" id="del-topic">Delete topic</button><div class="row gap"><button type="button" class="btn ghost" id="cancel">Cancel</button><button class="btn primary">Save</button></div></div>
     </form>`);
   $('#cancel', card).onclick = closeModal;
   $('#tf', card).onsubmit = async (e) => { e.preventDefault(); await M.updateTopic(t.id, Object.fromEntries(new FormData(e.target))); closeModal(); rerender(); };
   $('#del-topic', card).onclick = async () => {
-    if (await confirmBox(`Delete "${t.name}" with all concepts, material, cards and history? This cannot be undone.`)) { await M.deleteTopic(t.id); go('#today'); }
+    if (await confirmBox(`Delete "${t.name}" with all modules, material, cards and history? This cannot be undone.`)) { await M.deleteTopic(t.id); go('#today'); }
   };
 }
 
-async function importModuleUnits(mod, btn) {
-  const targets = P.descendantLeaves(mod).filter((l) => l.url && !all('snippets').some((s) => s.conceptId === l.id && s.url === l.url));
-  if (!targets.length) return toast('All unit pages of this module are already imported.');
-  busy(btn, true, `0/${targets.length}`);
-  let ok = 0;
-  for (const [i, leaf] of targets.entries()) {
-    btn.innerHTML = `<span class="spin"></span>${i + 1}/${targets.length}`;
-    try { await importUrlInto(leaf, leaf.url); ok++; } catch (e) { toast(`${leaf.title}: ${e.message}`, { type: 'error' }); }
-  }
-  busy(btn, false);
-  toast(`Imported ${ok} unit pages into ${mod.title}`, { type: 'ok' });
-  rerender();
-}
-
-async function importUrlInto(concept, url) {
-  const page = await fetchPage(url);
-  return M.addSnippet({ topicId: concept.topicId, conceptId: concept.id, kind: 'link', url, title: page.title.replace(/ - Training \| Microsoft Learn$/, ''), text: page.text });
-}
-
-async function generateForModule(mod, btn) {
-  if (!AI.aiReady()) return toast('Set up an AI provider in Settings first.', { type: 'error' });
-  const targets = P.descendantLeaves(mod).filter((l) => !all('cards').some((c) => c.conceptId === l.id && P.isKnowledge(c)));
-  if (!targets.length) return toast('Every concept in this module already has cards.');
-  if (!(await confirmBox(`Make draft cards for the ${targets.length} concepts without cards, each at its own depth (Core = 1 card)? They go to the Inbox for your approval.`, { ok: 'Make drafts', danger: false }))) return;
-  busy(btn, true);
-  let made = 0;
-  for (const [i, leaf] of targets.entries()) {
-    btn.innerHTML = `<span class="spin"></span>${i + 1}/${targets.length}`;
-    try { made += (await draftsFor(leaf)).length; } catch (e) { toast(`${leaf.title}: ${e.message}`, { type: 'error', ms: 6000 }); if (e instanceof AI.AIError && /key|reach|provider|allowed|available/i.test(e.message)) break; }
-  }
-  busy(btn, false);
-  toast(`${made} draft cards are waiting in the Inbox`, { type: 'ok', ms: 8000, action: { label: 'Open Inbox', run: () => go('#inbox') } });
-  rerender();
-}
-
-async function draftsFor(concept) {
-  const topic = get('topics', concept.topicId);
-  const snippets = all('snippets').filter((s) => s.conceptId === concept.id);
-  const text = snippets.map((s) => s.text).filter(Boolean).join('\n\n');
-  const images = snippets.flatMap((s) => s.images || []).slice(0, 4);
-  const existing = all('cards').filter((c) => c.conceptId === concept.id && P.isKnowledge(c)).map((c) => c.front);
-  const cards = await AI.makeCards({ topic, path: P.pathOf(concept), concept, text, images, depth: concept.depth || 'core', existing });
-  return M.addDrafts(concept, cards.map((c) => ({ ...c, sourceIds: snippets.map((s) => s.id) })));
-}
-
 // =====================================================================
-// Concept page
+// Module page
 // =====================================================================
 let editingNote = false;
 
@@ -533,49 +516,49 @@ function renderConcept(id) {
   const snippets = all('snippets').filter((s) => s.conceptId === id).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const all_ = P.cardsOfConcept(id).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const cards = all_.filter(P.isKnowledge);
-  const quizQs = all_.filter(P.isQuiz);
+  const scen = all_.filter(P.isQuiz);
   const m = P.conceptMastery(id);
+  const ready = P.scenarioReady(id);
   const leaves = P.leaves(c.topicId);
   const idx = leaves.findIndex((l) => l.id === id);
   const prev = leaves[idx - 1], next = leaves[idx + 1];
+  const units = c.units || [];
 
   view().innerHTML = `
     <nav class="crumbs"><a href="#topic-${t.id}">${esc(t.name)}</a>${path.slice(0, -1).map((p) => ` › <span>${esc(p)}</span>`).join('')}</nav>
     <header class="page-head">
       <div><h1>${esc(c.title)}</h1>
         <div class="chips">
-          <span class="chip blue">${m.empty ? 'No cards yet' : `${pct(m.value)} mastery${m.mastered ? ' · mastered' : ''}`}</span>
+          <span class="chip blue">${m.empty ? 'Not started' : `${pct(m.value)} mastery${m.mastered ? ' · mastered' : ''}`}</span>
           ${m.cards ? `<span class="chip">${m.cards} card${m.cards === 1 ? '' : 's'} · ${m.seen} learned</span>` : ''}
-          <span class="chip">Depth: ${esc((AI.DEPTHS[c.depth || 'core'] || AI.DEPTHS.core).label)}</span>
+          ${scen.length ? `<span class="chip">${scen.length} scenario question${scen.length === 1 ? '' : 's'}</span>` : ''}
         </div></div>
       <div class="row gap wrap">
-        ${c.url ? `<a class="btn" href="${esc(c.url)}" target="_blank" rel="noopener">Read on Learn ↗</a>` : ''}
-        ${m.cards ? `<button class="btn dark" id="drill">Drill this concept</button>` : ''}
+        ${m.cards ? `<button class="btn" id="drill">Drill</button>` : ''}
+        <button class="btn primary" id="add-here">${icon('plus')} Add knowledge</button>
       </div>
     </header>
 
-    <section class="compose-grid">
-      <div class="panel">
-        <div class="row between wrap"><h2 class="h2">Add knowledge</h2>
-          ${c.url && canFetchPages() ? `<button class="btn small ghost" id="import-unit" title="Puts the unit's text into the box so you can cut it down to what matters">Load unit text from Learn</button>` : ''}</div>
-        <div id="composer"></div>
-      </div>
-      <div id="suggest" class="suggest-panel"></div>
-    </section>
+    ${units.length ? `<section class="panel units">
+      <div class="row between wrap"><h3>Read on Learn</h3>${c.url ? `<a class="sub" href="${esc(c.url)}" target="_blank" rel="noopener">Module page ↗</a>` : ''}</div>
+      <ol>${units.map((u, i) => `<li><span class="u-title">${esc(u.title)}</span>
+        ${u.url ? `<a class="btn small ghost" href="${esc(u.url)}" target="_blank" rel="noopener">Read ↗</a>${canFetchPages() ? `<button class="btn small ghost" data-unit="${i}">Make cards from it</button>` : ''}` : ''}</li>`).join('')}</ol>
+    </section>` : c.url ? `<p><a class="btn" href="${esc(c.url)}" target="_blank" rel="noopener">Read on Learn ↗</a></p>` : ''}
 
     <section class="cards-section">
-      <div class="row between wrap"><h2 class="h2">Knowledge cards <span class="count">${cards.length}</span></h2>
-        <button class="btn small" id="add-card">＋ Card by hand</button></div>
-      ${cards.length ? `<div class="card-grid">${cards.map(cardRow).join('')}</div>` : `<p class="sub">No cards yet. They appear here as soon as you save them.</p>`}
+      <h2 class="h2">Cards <span class="count">${cards.length}</span></h2>
+      ${cards.length ? `<div class="card-grid">${cards.map(cardRow).join('')}</div>` : `<div class="empty-hint panel"><p>No cards yet.</p><p class="sub">Read a unit, copy what matters, then press <b>Add knowledge</b>. Or use <b>Make cards from it</b> next to a unit.</p></div>`}
     </section>
 
-    ${quizQs.length ? `<details class="panel fold"><summary><h3>Quiz questions <span class="count">${quizQs.length}</span></h3><span class="sub">Practised in quiz mode, not in daily reviews</span></summary><div class="card-grid">${quizQs.map(cardRow).join('')}</div></details>` : ''}
+    <details class="panel fold"><summary><h3>Scenario questions <span class="count">${scen.length}</span></h3><span class="sub">${ready ? 'Part of your daily session' : 'Join your daily session once you know the cards'}</span></summary>
+      ${scen.length ? `<div class="card-grid">${scen.map(cardRow).join('')}</div>` : `<p class="sub">${ready ? 'They are written for you automatically.' : 'Written automatically as soon as you have learned every card of this module.'}</p>`}
+    </details>
 
-    <details class="panel fold" ${snippets.length && !cards.length ? 'open' : ''}><summary><h3>Saved material <span class="count">${snippets.length}</span></h3><span class="sub">What your cards were made from</span></summary>
+    <details class="panel fold"><summary><h3>Saved material <span class="count">${snippets.length}</span></h3><span class="sub">What your cards were made from</span></summary>
       ${snippets.length ? snippets.map(snippetHtml).join('') : '<p class="sub">Nothing saved yet.</p>'}
     </details>
 
-    <details class="panel fold" ${editingNote ? 'open' : ''}><summary><h3>Summary note <span class="count">optional</span></h3><span class="sub">${c.note ? 'Written' : 'Only if a topic needs an overview'}</span></summary>
+    <details class="panel fold" ${editingNote ? 'open' : ''}><summary><h3>Summary note <span class="count">optional</span></h3><span class="sub">${c.note ? 'Written' : 'Only if you want an overview'}</span></summary>
       <div class="row end gap">
         ${editingNote ? '' : `<button class="btn small" id="edit-note">${c.note ? 'Edit' : 'Write by hand'}</button>`}
         ${editingNote ? '' : `<button class="btn small" id="distill" ${AI.aiReady() && snippets.length ? '' : 'disabled title="Needs saved material and AI"'}>${c.note ? 'Rewrite with AI' : 'Summarize material with AI'}</button>`}
@@ -587,16 +570,8 @@ function renderConcept(id) {
 
     <nav class="row between pager">${prev ? `<a href="#concept-${prev.id}">← ${esc(prev.title)}</a>` : '<span></span>'}${next ? `<a href="#concept-${next.id}">${esc(next.title)} →</a>` : '<span></span>'}</nav>`;
 
-  const comp = mountComposer($('#composer'), { topicId: c.topicId, conceptId: id, previewEl: $('#suggest'), onSaved: () => rerender() });
-  $('#import-unit') && ($('#import-unit').onclick = async (e) => {
-    busy(e.target, true, 'Loading…');
-    try {
-      const page = await fetchPage(c.url);
-      comp.setText(page.text, page.title.replace(/ - Training \| Microsoft Learn$/, ''), c.url);
-      toast('Unit text loaded. Delete what you do not need, then make cards.');
-    } catch (err) { toast(err.message, { type: 'error', ms: 7000 }); }
-    busy(e.target, false);
-  });
+  $('#add-here').onclick = () => openAdd({ conceptId: id });
+  $$('[data-unit]').forEach((b) => (b.onclick = () => { const u = units[Number(b.dataset.unit)]; openAdd({ conceptId: id, url: u.url }); }));
   $('#drill') && ($('#drill').onclick = () => startDrill([id]));
   $('#edit-note') && ($('#edit-note').onclick = () => { editingNote = true; rerender(); });
   $('#note-cancel') && ($('#note-cancel').onclick = () => { editingNote = false; rerender(); });
@@ -609,177 +584,204 @@ function renderConcept(id) {
       rerender();
     } catch (err) { busy(e.target, false); toast(err.message, { type: 'error', ms: 7000 }); }
   });
-  $('#add-card').onclick = () => cardEditor({ concept: c });
   bindSnippetActions();
   bindCardActions();
 }
 
 // =====================================================================
-// Composer: paste material, pick a depth, make 1 card or a few, review, save
+// Add knowledge: the one way in. Paste text, a screenshot or a link,
+// the AI picks the module, choose a depth, check the cards, save.
 // =====================================================================
 function depthSeg(depth) {
   const count = (d) => (d.range[0] === d.range[1] ? `${d.range[0]} card` : `${d.range[0]} to ${d.range[1]} cards`);
   return `<div class="depth-tiles" role="radiogroup" aria-label="Depth">${Object.entries(AI.DEPTHS).map(([k, d]) => `<label><input type="radio" name="depth" value="${k}" ${k === depth ? 'checked' : ''}><b>${d.label}</b><span class="dt-count">${count(d)}</span><span class="dt-hint">${esc(d.hint)}</span></label>`).join('')}</div>`;
 }
 
-/**
- * Mounts the composer into el. opts: { topicId, conceptId, pickConcept, onSaved }
- * Returns { setText(text, title, url) }.
- */
-function mountComposer(el, { topicId, conceptId = '', pickConcept = false, previewEl = null, onSaved }) {
+function conceptSelect(topicId, selected, id = 'concept', { auto = false } = {}) {
+  const tops = P.childrenOf(topicId, null);
+  let html = `<select id="${id}" name="concept">${auto ? `<option value="">✦ Let AI choose</option>` : '<option value="">Choose a module…</option>'}`;
+  for (const top of tops) {
+    const ls = P.descendantLeaves(top);
+    if (ls.length === 1 && ls[0].id === top.id) { html += `<option value="${top.id}" ${top.id === selected ? 'selected' : ''}>${esc(top.title)}</option>`; continue; }
+    html += `<optgroup label="${esc(top.title)}">${ls.map((l) => `<option value="${l.id}" ${l.id === selected ? 'selected' : ''}>${esc(l.title)}</option>`).join('')}</optgroup>`;
+  }
+  return html + '</select>';
+}
+
+function openAdd({ conceptId = '', url = '' } = {}) {
   const topics = all('topics');
-  let tId = topicId || topics[0]?.id;
+  if (!topics.length) return toast('Create a topic first.');
+  const from = conceptId ? get('concepts', conceptId) : null;
+  const lastTopic = localStorage.getItem('lastTopic');
+  let tId = from?.topicId || (topics.some((t) => t.id === lastTopic) ? lastTopic : topics[0].id);
+  const aiOn = AI.aiReady();
   let images = [];
   let source = { title: '', url: '' };
   let candidates = [];
-  const conceptOf = () => get('concepts', pickConcept ? $('#cmp-concept', el)?.value : conceptId);
-  const depthOf = (c) => c?.depth || 'core';
+  let manual = !aiOn;
 
-  el.innerHTML = `
-    <div class="composer">
-      <label class="field">What you want to keep<textarea name="text" rows="6" placeholder="Paste a few sentences, a table, a screenshot or a link…"></textarea></label>
-      <div class="thumbs" data-imgs></div>
-      <div class="row gap link-row"><input type="url" name="link" placeholder="Or paste a link to a page…" ${canFetchPages() ? '' : `disabled title="${isArtifact() ? 'Needs the Parallel Search connector' : isWeb() ? 'Needs your Claude API key (Settings)' : 'Needs the local helper'}"`}><button type="button" class="btn" data-load ${canFetchPages() ? '' : 'disabled'}>Load page</button></div>
-      <p class="sub" data-source></p>
-      ${pickConcept ? `<div class="row gap wrap">
-        ${topics.length > 1 ? `<label>Topic <select id="cmp-topic">${topics.map((t) => `<option value="${t.id}" ${t.id === tId ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></label>` : ''}
-        <label class="grow">Concept <span id="cmp-slot">${conceptSelect(tId, conceptId, 'cmp-concept')}</span></label>
-        <button type="button" class="btn ghost small" data-suggest ${AI.aiReady() ? '' : 'disabled'}>✦ Suggest concept</button>
-      </div><p class="sub" data-reason></p>` : ''}
-      <fieldset class="depth"><legend>Depth</legend>${depthSeg(depthOf(conceptOf()))}</fieldset>
-      <div class="compose-actions">
-        <button type="button" class="btn link-btn" data-only>Save as material only</button>
-        <button type="button" class="btn outline" data-one ${AI.aiReady() ? '' : 'disabled title="Set up AI in Settings"'}>Make 1 card</button>
-        <button type="button" class="btn primary" data-batch ${AI.aiReady() ? '' : 'disabled title="Set up AI in Settings"'}>Make cards</button>
-      </div>
-      <p class="hint" data-hint hidden></p>
-      ${previewEl ? '' : '<div data-preview></div>'}
-    </div>`;
-  const ta = $('textarea', el);
-  const hint = () => {
-    const d = AI.DEPTHS[$('input[name=depth]:checked', el).value];
-    $('[data-hint]', el).textContent = d.hint;
-  };
-  hint();
-  setTimeout(() => renderPreview(), 0);
-  const renderImgs = () => {
-    $('[data-imgs]', el).innerHTML = images.map((src, i) => `<span class="thumb"><img src="${esc(src)}" alt="pasted image"><button type="button" data-rm="${i}" title="Remove">✕</button></span>`).join('');
-    $$('[data-rm]', el).forEach((b) => (b.onclick = () => { images.splice(Number(b.dataset.rm), 1); renderImgs(); }));
-  };
-  attachSmartPaste(ta, (src) => { images.push(src); renderImgs(); });
-  el.addEventListener('change', async (e) => {
-    if (e.target.name === 'depth') {
-      hint();
-      const c = conceptOf();
-      if (c && c.depth !== e.target.value) await M.setDepth(c.id, e.target.value);
+  const box = modal(`<div class="add-sheet">
+    <div class="row between"><h2>Add knowledge</h2><button class="icon" id="add-close" title="Close (Esc)">✕</button></div>
+    <div class="row gap wrap add-target">
+      ${topics.length > 1 ? `<select id="add-topic" aria-label="Topic">${topics.map((t) => `<option value="${t.id}" ${t.id === tId ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>` : ''}
+      <label class="grow">Goes to <span id="add-slot">${conceptSelect(tId, conceptId, 'add-concept', { auto: aiOn })}</span></label>
+    </div>
+    <p class="sub" id="add-reason"></p>
+    <div id="add-body"></div>
+  </div>`, { wide: true });
+  $('#add-close', box).onclick = closeModal;
+  const conceptOf = () => get('concepts', $('#add-concept', box).value);
+
+  const draw = () => {
+    const body = $('#add-body', box);
+    if (manual) {
+      body.innerHTML = `
+        <form class="form" id="add-manual">
+          <label>Question <textarea name="front" rows="2" required></textarea></label>
+          <label>Answer <textarea name="back" rows="4" required></textarea></label>
+          <div class="row between wrap gap">${aiOn ? '<button type="button" class="btn link-btn" id="to-ai">← Let AI write cards</button>' : '<span class="sub">Add your Claude API key in Settings to let AI write cards.</span>'}
+            <button class="btn primary">Save card</button></div>
+        </form>`;
+      $('#to-ai', body) && ($('#to-ai', body).onclick = () => { manual = false; draw(); });
+      $('#add-manual', body).onsubmit = async (e) => {
+        e.preventDefault();
+        const c = conceptOf();
+        if (!c) return toast('Choose a module first.', { type: 'error' });
+        const f = new FormData(e.target);
+        await M.addManualCard(c, { type: 'flashcard', front: f.get('front').trim(), back: f.get('back').trim() });
+        done(c, 1);
+      };
+      setTimeout(() => $('textarea', body)?.focus(), 30);
+      return;
     }
-    if (e.target.id === 'cmp-topic') { tId = e.target.value; $('#cmp-slot', el).innerHTML = conceptSelect(tId, '', 'cmp-concept'); }
-    if (e.target.id === 'cmp-concept') { const c = conceptOf(); if (c) { $(`input[name=depth][value=${depthOf(c)}]`, el).checked = true; hint(); } }
-  });
-  $('[data-suggest]', el) && ($('[data-suggest]', el).onclick = async (e) => {
-    if (!ta.value.trim() && !images.length) return toast('Paste some material first.');
-    busy(e.target, true, 'Thinking…');
+    const c = conceptOf();
+    body.innerHTML = `
+      <textarea id="add-text" rows="7" placeholder="Paste what you want to keep: text, a table, a screenshot, or a link to a page."></textarea>
+      <div class="thumbs" id="add-imgs"></div>
+      <p class="sub" id="add-source"></p>
+      <fieldset class="depth"><legend>Depth</legend>${depthSeg(c?.depth || 'core')}</fieldset>
+      <div class="row between wrap gap add-actions">
+        <button type="button" class="btn link-btn" id="to-manual">Write it myself</button>
+        <div class="row gap"><button type="button" class="btn outline" id="make-one">Make 1 card</button><button type="button" class="btn primary" id="make-many">Make cards</button></div>
+      </div>
+      <div id="add-preview"></div>`;
+    const ta = $('#add-text', body);
+    attachSmartPaste(ta, (src) => { images.push(src); drawImgs(); });
+    ta.addEventListener('paste', (e) => {
+      const txt = e.clipboardData?.getData('text/plain')?.trim() || '';
+      if (isUrl(txt) && !ta.value.trim()) setTimeout(() => loadLink(txt), 0);
+    });
+    $('#to-manual', body).onclick = () => { manual = true; draw(); };
+    $('#make-one', body).onclick = (e) => make(e.target, 1);
+    $('#make-many', body).onclick = (e) => make(e.target, 0);
+    body.addEventListener('change', async (e) => {
+      if (e.target.name === 'depth') { const cc = conceptOf(); if (cc && cc.depth !== e.target.value) await M.setDepth(cc.id, e.target.value); }
+    });
+    drawImgs();
+    setTimeout(() => ta.focus(), 30);
+  };
+  const drawImgs = () => {
+    const el = $('#add-imgs', box);
+    if (!el) return;
+    el.innerHTML = images.map((src, i) => `<span class="thumb"><img src="${esc(src)}" alt="pasted image"><button type="button" data-rm="${i}" title="Remove">✕</button></span>`).join('');
+    $$('[data-rm]', el).forEach((b) => (b.onclick = () => { images.splice(Number(b.dataset.rm), 1); drawImgs(); }));
+  };
+  const isUrl = (v) => /^https?:\/\/\S+$/i.test((v || '').trim());
+  const loadLink = async (link) => {
+    if (!canFetchPages()) { toast(isWeb() ? 'Loading pages needs your Claude API key. Add it in Settings, or copy the text in.' : 'Loading pages is not available here. Copy the text in instead.', { type: 'error', ms: 7000 }); return false; }
+    const ta = $('#add-text', box);
+    const src = $('#add-source', box);
+    src.innerHTML = '<span class="spin"></span> Loading the page…';
+    ta.disabled = true;
     try {
-      const list = P.leaves(tId).map((c) => ({ id: c.id, path: P.pathOf(c).join(' > ') }));
-      const hit = await AI.routeSnippet({ topic: get('topics', tId), text: ta.value, images, concepts: list });
-      if (hit) { $('#cmp-concept', el).value = hit.conceptId; el.dispatchEvent(new Event('change')); $('[data-reason]', el).textContent = `Suggested: ${get('concepts', hit.conceptId).title}. ${hit.reason}`; const c = conceptOf(); $(`input[name=depth][value=${depthOf(c)}]`, el).checked = true; hint(); }
-      else toast('No good match. Pick the concept by hand.');
-    } catch (err) { toast(err.message, { type: 'error' }); }
-    busy(e.target, false);
-  });
-
-  const linkIn = $('input[name=link]', el);
-  const isUrl = (v) => /^https?:\/\/\S+$/i.test(v.trim());
-  const loadLink = async (url, btn) => {
-    if (!canFetchPages()) { toast(isArtifact() ? 'Loading links needs the Parallel Search connector. Add it in claude.ai Settings → Connectors.' : isWeb() ? 'Loading links needs your Claude API key. Add it in Settings.' : 'Loading links needs the local helper (start.command).', { type: 'error', ms: 7000 }); return false; }
-    busy(btn, true, 'Loading…');
-    try {
-      const page = await fetchPage(url.trim());
+      const page = await fetchPage(link.trim());
       ta.value = page.text;
-      source = { title: page.title.replace(/ - Training \| Microsoft Learn$/, ''), url: url.trim() };
-      linkIn.value = '';
-      $('[data-source]', el).innerHTML = `Loaded <a href="${esc(source.url)}" target="_blank" rel="noopener">${esc(source.title)}</a> · ${page.text.length.toLocaleString()} characters${page.text.length > 3000 ? '. Cut it down to what matters, or make cards from all of it.' : ''}`;
+      source = { title: page.title.replace(/ - Training \| Microsoft Learn$/, ''), url: link.trim() };
+      src.innerHTML = `Loaded <a href="${esc(source.url)}" target="_blank" rel="noopener">${esc(source.title)}</a>. Delete what you do not need, or make cards from all of it.`;
       ta.scrollTop = 0;
       return true;
-    } catch (err) { toast(err.message, { type: 'error', ms: 7000 }); return false; }
-    finally { busy(btn, false); }
+    } catch (err) { src.textContent = ''; toast(err.message, { type: 'error', ms: 7000 }); return false; }
+    finally { ta.disabled = false; }
   };
-  $('[data-load]', el).onclick = (e) => { if (!isUrl(linkIn.value)) return toast('Paste a full link starting with https://', { type: 'error' }); loadLink(linkIn.value, e.target); };
-  linkIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('[data-load]', el).click(); } });
-
-  const needConcept = () => { const c = conceptOf(); if (!c) toast('Choose a concept first.', { type: 'error' }); return c; };
-  const needText = () => { if (!ta.value.trim() && !images.length) { toast('Paste some material first.', { type: 'error' }); return false; } return true; };
-
-  const saveMaterial = async (c) => {
-    if (!ta.value.trim() && !images.length) return null;
-    const stored = await Promise.all(images.map(saveImage));
-    return M.addSnippet({ topicId: c.topicId, conceptId: c.id, kind: source.url ? 'link' : 'text', url: source.url, title: source.title, text: ta.value.trim(), images: stored });
-  };
-  const reset = () => { ta.value = ''; images = []; source = { title: '', url: '' }; candidates = []; renderImgs(); renderPreview(); $('[data-source]', el).textContent = ''; };
 
   const make = async (btn, exactly) => {
-    const c = needConcept(); if (!c || !needText()) return;
-    if (isUrl(ta.value) && !images.length && !(await loadLink(ta.value, btn))) return;
-    const depth = $('input[name=depth]:checked', el).value;
+    const ta = $('#add-text', box);
+    if (!ta.value.trim() && !images.length) return toast('Paste something first.', { type: 'error' });
+    if (isUrl(ta.value) && !images.length && !(await loadLink(ta.value))) return;
     busy(btn, true, 'Writing…');
     try {
+      let c = conceptOf();
+      if (!c) {
+        btn.innerHTML = '<span class="spin"></span>Finding the module…';
+        const list = P.leaves(tId).map((l) => ({ id: l.id, path: P.pathOf(l).join(' > ') }));
+        const hit = await AI.routeSnippet({ topic: get('topics', tId), text: ta.value, images, concepts: list });
+        if (!hit) { busy(btn, false); return toast('Could not tell where this belongs. Pick the module above.', { type: 'error' }); }
+        $('#add-concept', box).value = hit.conceptId;
+        c = conceptOf();
+        $('#add-reason', box).innerHTML = `The AI put this into <b>${esc(c.title)}</b>. Change it above if that is wrong.`;
+        btn.innerHTML = '<span class="spin"></span>Writing…';
+      }
+      const depth = $('input[name=depth]:checked', box).value;
       const existing = all('cards').filter((x) => x.conceptId === c.id && P.isKnowledge(x)).map((x) => x.front);
       candidates = await AI.makeCards({ topic: get('topics', c.topicId), path: P.pathOf(c), concept: c, text: ta.value, images, depth, exactly, existing });
       if (!candidates.length) toast('No card came back. Try again or add more material.', { type: 'error' });
-      renderPreview();
+      drawPreview();
     } catch (err) { toast(err.message, { type: 'error', ms: 7000 }); }
     busy(btn, false);
   };
 
-  const renderPreview = () => {
-    const box = previewEl || $('[data-preview]', el);
-    if (!candidates.length) {
-      box.innerHTML = previewEl ? `<div class="preview empty"><h2 class="h2">Suggested cards</h2><p class="sub">Paste what you want to keep, pick a depth and press <b>Make 1 card</b> or <b>Make cards</b>. The suggestions show up here for you to check before saving.</p></div>` : '';
-      return;
-    }
-    const depthLabel = (AI.DEPTHS[$('input[name=depth]:checked', el)?.value] || AI.DEPTHS.core).label;
-    box.innerHTML = `<div class="preview">
-      <div class="row between"><h2 class="h2">Suggested card${candidates.length === 1 ? '' : 's'}</h2><span class="sub">${depthLabel} · ${candidates.length}</span></div>
+  const drawPreview = () => {
+    const el = $('#add-preview', box);
+    if (!candidates.length) { el.innerHTML = ''; return; }
+    el.innerHTML = `<div class="preview">
       <p class="sub">${candidates.length === 1 ? 'Check the card, edit it if needed, then save.' : 'Untick what you do not want, edit if needed, then save.'}</p>
       ${candidates.map((cd, i) => `<div class="cand">
         ${candidates.length > 1 ? `<input type="checkbox" data-pick="${i}" checked aria-label="Keep card ${i + 1}">` : ''}
-        <div class="cand-body"><textarea data-front="${i}" rows="2" aria-label="Front">${esc(cd.front)}</textarea><textarea data-back="${i}" rows="${Math.min(8, Math.max(2, cd.back.split('\n').length + 1))}" aria-label="Back">${esc(cd.back)}</textarea></div></div>`).join('')}
-      <div class="row between wrap gap"><label class="check"><input type="checkbox" data-keep checked> Also keep the pasted text as material</label>
-        <div class="row gap"><button type="button" class="btn ghost" data-discard>Discard</button><button type="button" class="btn dark" data-save>Save ${candidates.length === 1 ? 'card' : `${candidates.length} cards`}</button></div></div></div>`;
-    const count = () => { const n = candidates.length === 1 ? 1 : $$('[data-pick]:checked', box).length; $('[data-save]', box).textContent = `Save ${n === 1 ? 'card' : `${n} cards`}`; $('[data-save]', box).disabled = !n; };
-    $$('[data-pick]', box).forEach((cb) => (cb.onchange = count));
-    $('[data-discard]', box).onclick = () => { candidates = []; renderPreview(); };
-    $('[data-save]', box).onclick = async (e) => {
-      const c = needConcept(); if (!c) return;
-      const picked = candidates.map((cd, i) => ({ type: 'flashcard', front: $(`[data-front="${i}"]`, box).value.trim(), back: $(`[data-back="${i}"]`, box).value.trim(), keep: candidates.length === 1 || $(`[data-pick="${i}"]`, box).checked }))
+        <div class="cand-body"><textarea data-front="${i}" rows="2" aria-label="Question">${esc(cd.front)}</textarea><textarea data-back="${i}" rows="${Math.min(8, Math.max(2, cd.back.split('\n').length + 1))}" aria-label="Answer">${esc(cd.back)}</textarea></div></div>`).join('')}
+      <div class="row end gap"><button type="button" class="btn ghost" id="discard">Discard</button><button type="button" class="btn dark" id="save">Save</button></div></div>`;
+    const count = () => { const n = candidates.length === 1 ? 1 : $$('[data-pick]:checked', el).length; $('#save', el).textContent = `Save ${n === 1 ? 'card' : `${n} cards`}`; $('#save', el).disabled = !n; };
+    $$('[data-pick]', el).forEach((cb) => (cb.onchange = count));
+    $('#discard', el).onclick = () => { candidates = []; drawPreview(); };
+    $('#save', el).onclick = async (e) => {
+      const c = conceptOf(); if (!c) return toast('Choose a module first.', { type: 'error' });
+      const picked = candidates.map((cd, i) => ({ type: 'flashcard', front: $(`[data-front="${i}"]`, el).value.trim(), back: $(`[data-back="${i}"]`, el).value.trim(), keep: candidates.length === 1 || $(`[data-pick="${i}"]`, el).checked }))
         .filter((x) => x.keep && x.front && x.back);
       if (!picked.length) return;
       busy(e.target, true, 'Saving…');
       try {
-        const snip = $('[data-keep]', box).checked ? await saveMaterial(c) : null;
+        const ta = $('#add-text', box);
+        let snip = null;
+        if (ta.value.trim() || images.length) {
+          const stored = await Promise.all(images.map(saveImage));
+          snip = await M.addSnippet({ topicId: c.topicId, conceptId: c.id, kind: source.url ? 'link' : 'text', url: source.url, title: source.title, text: ta.value.trim(), images: stored });
+        }
         await M.addCards(c, picked, { sourceIds: snip ? [snip.id] : [] });
-        toast(`${picked.length} card${picked.length > 1 ? 's' : ''} added to ${c.title}`, { type: 'ok' });
-        reset();
-        onSaved?.(c);
+        done(c, picked.length);
       } catch (err) { busy(e.target, false); toast(err.message, { type: 'error' }); }
     };
     count();
-    $('textarea', box)?.focus();
+    $('textarea', el)?.focus();
   };
 
-  $('[data-one]', el).onclick = (e) => make(e.target, 1);
-  $('[data-batch]', el).onclick = (e) => make(e.target, 0);
-  $('[data-only]', el).onclick = async (e) => {
-    const c = needConcept(); if (!c || !needText()) return;
-    busy(e.target, true, 'Saving…');
-    try { await saveMaterial(c); toast(`Saved to ${c.title}`, { type: 'ok' }); reset(); onSaved?.(c); }
-    catch (err) { toast(err.message, { type: 'error' }); }
-    busy(e.target, false);
+  const done = (c, n) => {
+    try { localStorage.setItem('lastTopic', c.topicId); } catch { /* ignore */ }
+    closeModal();
+    const here = location.hash === `#concept-${c.id}`;
+    toast(`${n} card${n === 1 ? '' : 's'} added to ${c.title}`, { type: 'ok', action: here ? null : { label: 'Open', run: () => go(`#concept-${c.id}`) } });
+    rerender();
   };
-  setTimeout(() => ta.focus(), 30);
-  return {
-    setText(text, title = '', url = '') { ta.value = text; source = { title, url }; $('[data-source]', el).textContent = title ? `Loaded ${title}. Cut it down to what matters, or make cards from all of it.` : ''; ta.focus(); ta.setSelectionRange(0, 0); ta.scrollTop = 0; },
-  };
+
+  box.addEventListener('change', (e) => {
+    if (e.target.id === 'add-topic') { tId = e.target.value; $('#add-slot', box).innerHTML = conceptSelect(tId, '', 'add-concept', { auto: aiOn }); }
+    if (e.target.id === 'add-concept') {
+      $('#add-reason', box).textContent = '';
+      const c = conceptOf();
+      const radio = c && $(`input[name=depth][value=${c.depth || 'core'}]`, box);
+      if (radio) radio.checked = true;
+    }
+  });
+  draw();
+  if (url) loadLink(url);
 }
 
 function snippetHtml(s) {
@@ -799,9 +801,9 @@ function bindSnippetActions() {
   $$('[data-del-snip]').forEach((b) => (b.onclick = async () => { if (await confirmBox('Delete this material?')) { await M.deleteSnippet(b.dataset.delSnip); rerender(); } }));
   $$('[data-move-snip]').forEach((b) => (b.onclick = () => {
     const s = get('snippets', b.dataset.moveSnip);
-    const card = modal(`<h2>Move material</h2><label>To concept ${conceptSelect(s.topicId, s.conceptId, 'mv')}</label><div class="row end gap"><button class="btn ghost" id="c">Cancel</button><button class="btn primary" id="ok">Move</button></div>`);
+    const card = modal(`<h2>Move material</h2><label>To module ${conceptSelect(s.topicId, s.conceptId, 'mv')}</label><div class="row end gap"><button class="btn ghost" id="c">Cancel</button><button class="btn primary" id="ok">Move</button></div>`);
     $('#c', card).onclick = closeModal;
-    $('#ok', card).onclick = async () => { await M.moveSnippet(s.id, $('#mv', card).value); closeModal(); toast('Moved'); rerender(); };
+    $('#ok', card).onclick = async () => { if (!$('#mv', card).value) return; await M.moveSnippet(s.id, $('#mv', card).value); closeModal(); toast('Moved'); rerender(); };
   }));
 }
 
@@ -811,60 +813,49 @@ function cardFaceHtml(c) {
 }
 
 function cardRow(c) {
-  const r = recall(c.srs);
   let chip, meta = '';
-  if (c.status === 'draft') chip = '<span class="chip yellow">Draft</span>';
-  else if (c.status === 'suspended') chip = '<span class="chip">Suspended</span>';
-  else if (P.isQuiz(c)) { chip = '<span class="chip">Quiz</span>'; meta = c.quiz?.n ? `${c.quiz.right} of ${c.quiz.n} right` : 'not answered yet'; }
-  else if (isNew(c)) { chip = '<span class="chip yellow">New</span>'; meta = 'not studied yet'; }
-  else { chip = '<span class="chip blue">Learned</span>'; meta = `${pct(r)} · ${relDue(c.srs.due)}`; }
-  const aiOnly = c.origin === 'ai' && !c.sourceIds?.length && !P.isQuiz(c);
+  if (c.status === 'suspended') chip = '<span class="chip">Suspended</span>';
+  else if (isNew(c)) { chip = `<span class="chip yellow">${P.isQuiz(c) ? 'Scenario · new' : 'New'}</span>`; meta = 'not studied yet'; }
+  else { chip = `<span class="chip blue">${P.isQuiz(c) ? 'Scenario' : 'Learned'}</span>`; meta = `${pct(recall(c.srs))} · ${relDue(c.srs.due)}`; }
   return `<article class="card-row ${c.status}">
-    <div class="card-top">${chip}${aiOnly ? '<span class="chip" title="No material was used, the AI wrote this from its own knowledge">AI knowledge</span>' : ''}<span class="grow"></span><span class="sub">${meta}</span></div>
+    <div class="card-top">${chip}<span class="grow"></span><span class="sub">${meta}</span></div>
     <div class="card-body">${cardFaceHtml(c)}</div>
     <div class="card-actions">
-      ${c.status === 'draft' ? `<button class="btn small primary" data-accept="${c.id}">Accept</button>` : ''}
       <button class="linkish" data-edit-card="${c.id}">Edit</button>
-      ${c.status !== 'draft' && (P.isQuiz(c) ? c.quiz?.n : !isNew(c)) ? `<button class="linkish muted" data-reset="${c.id}" title="Forget all answers to this card and start it as new">Reset</button>` : ''}
-      ${c.status !== 'draft' ? `<button class="linkish muted" data-suspend="${c.id}">${c.status === 'suspended' ? 'Unsuspend' : 'Suspend'}</button>` : ''}
+      ${!isNew(c) ? `<button class="linkish muted" data-reset="${c.id}" title="Forget all answers to this card and start it as new">Reset</button>` : ''}
+      <button class="linkish muted" data-suspend="${c.id}">${c.status === 'suspended' ? 'Unsuspend' : 'Suspend'}</button>
       <button class="linkish danger" data-del-card="${c.id}">Delete</button>
     </div></article>`;
 }
 
 function bindCardActions(after = rerender) {
-  $$('[data-accept]').forEach((b) => (b.onclick = async () => { await M.acceptCards([b.dataset.accept]); after(); }));
   $$('[data-del-card]').forEach((b) => (b.onclick = async () => { await M.deleteCards([b.dataset.delCard]); after(); }));
   $$('[data-reset]').forEach((b) => (b.onclick = async () => {
     const c = get('cards', b.dataset.reset);
-    const what = P.isQuiz(c) ? 'its quiz score' : 'its learning history. It comes back as a new card';
-    if (await confirmBox(`Reset this card? This forgets ${what}.`, { ok: 'Reset' })) { await M.resetCard(c.id); toast('Card reset'); after(); }
+    if (await confirmBox('Reset this card? It forgets its learning history and comes back as new.', { ok: 'Reset' })) { await M.resetCard(c.id); toast('Card reset'); after(); }
   }));
   $$('[data-suspend]').forEach((b) => (b.onclick = async () => { const c = get('cards', b.dataset.suspend); await M.updateCard(c.id, { status: c.status === 'suspended' ? 'active' : 'suspended' }); after(); }));
   $$('[data-edit-card]').forEach((b) => (b.onclick = () => { const c = get('cards', b.dataset.editCard); cardEditor({ concept: get('concepts', c.conceptId), card: c, after }); }));
 }
 
-function cardEditor({ concept, card = null, after = rerender }) {
-  const c = card || { type: 'flashcard', front: '', back: '', options: ['', '', '', ''], correct: 0, explanation: '', image: '' };
+function cardEditor({ concept, card, after = rerender }) {
+  const c = card;
   const opts = c.options?.length ? c.options : ['', '', '', ''];
+  const mc = c.type === 'mc';
   const box = modal(`
-    <h2>${card ? 'Edit card' : 'New card'}</h2>
+    <h2>Edit ${mc ? 'scenario question' : 'card'}</h2>
     <p class="sub">${esc(concept.title)}</p>
     <form class="form" id="cf">
-      <div class="seg"><label><input type="radio" name="type" value="flashcard" ${c.type !== 'mc' ? 'checked' : ''}> Flashcard</label><label><input type="radio" name="type" value="mc" ${c.type === 'mc' ? 'checked' : ''}> Multiple choice</label></div>
-      <label><span class="lbl-front">Front</span> <textarea name="front" rows="3" required autofocus>${esc(c.front)}</textarea><span class="hint">Markdown works. Paste a screenshot to put an image on the card.</span></label>
-      <div id="img-slot">${c.image ? `<div class="thumbs"><img src="${esc(c.image)}"><button type="button" class="btn small ghost" id="rm-img">Remove image</button></div>` : ''}</div>
-      <div class="only-flash"><label>Back <textarea name="back" rows="4">${esc(c.back)}</textarea></label></div>
-      <div class="only-mc">
-        ${opts.map((o, i) => `<label class="opt"><input type="radio" name="correct" value="${i}" ${i === c.correct ? 'checked' : ''} title="Correct answer"><input name="opt${i}" value="${esc(o)}" placeholder="Option ${i + 1}"></label>`).join('')}
-        <span class="hint">Select the radio button next to the correct option.</span>
-        <label>Explanation <textarea name="explanation" rows="2">${esc(c.explanation || '')}</textarea></label>
-      </div>
+      <label>${mc ? 'Question' : 'Question'} <textarea name="front" rows="3" required autofocus>${esc(c.front)}</textarea><span class="hint">Markdown works. Paste a screenshot to put an image on the card.</span></label>
+      <div id="img-slot"></div>
+      ${mc ? `${opts.map((o, i) => `<label class="opt"><input type="radio" name="correct" value="${i}" ${i === c.correct ? 'checked' : ''} title="Correct answer"><input name="opt${i}" value="${esc(o)}" placeholder="Option ${i + 1}"></label>`).join('')}
+        <span class="hint">The selected option is the correct one.</span>
+        <label>Explanation <textarea name="explanation" rows="2">${esc(c.explanation || '')}</textarea></label>`
+        : `<label>Answer <textarea name="back" rows="4">${esc(c.back)}</textarea></label>`}
       <div class="row end gap"><button type="button" class="btn ghost" id="cancel">Cancel</button><button class="btn primary">Save</button></div>
     </form>`, { wide: true });
   let image = c.image || '';
   const form = $('#cf', box);
-  const sync = () => { const mc = form.type.value === 'mc'; box.classList.toggle('is-mc', mc); $('.lbl-front', box).textContent = mc ? 'Question' : 'Front'; };
-  form.addEventListener('change', sync); sync();
   const setImg = (src) => { image = src; $('#img-slot', box).innerHTML = src ? `<div class="thumbs"><img src="${esc(src)}"><button type="button" class="btn small ghost" id="rm-img">Remove image</button></div>` : ''; $('#rm-img', box) && ($('#rm-img', box).onclick = () => setImg('')); };
   setImg(image);
   attachSmartPaste(form.front, setImg);
@@ -872,102 +863,70 @@ function cardEditor({ concept, card = null, after = rerender }) {
   form.onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(form);
-    const type = f.get('type');
     let img = image;
     if (img && img.startsWith('data:')) { try { img = await saveImage(img); } catch (err) { return toast(`Image could not be saved: ${err.message}`, { type: 'error' }); } }
-    const data = { type, front: f.get('front').trim(), image: img };
-    if (type === 'mc') {
-      const options = [0, 1, 2, 3].map((i) => (f.get(`opt${i}`) || '').trim());
+    const data = { front: f.get('front').trim(), image: img };
+    if (mc) {
+      const options = opts.map((_, i) => (f.get(`opt${i}`) || '').trim());
       const filled = options.filter(Boolean);
       const correctIdx = Number(f.get('correct') || 0);
       if (filled.length < 2 || !options[correctIdx]) return toast('Give at least two options and mark a filled one as correct.', { type: 'error' });
-      data.options = filled; data.correct = filled.indexOf(options[correctIdx]); data.explanation = f.get('explanation').trim(); data.back = '';
-    } else { data.back = f.get('back').trim(); data.options = []; data.correct = 0; }
-    if (card) await M.updateCard(card.id, data); else await M.addManualCard(concept, data);
+      data.options = filled; data.correct = filled.indexOf(options[correctIdx]); data.explanation = f.get('explanation').trim();
+    } else data.back = f.get('back').trim();
+    await M.updateCard(c.id, data);
     closeModal();
     after();
   };
 }
 
 // =====================================================================
-// Capture (quick add from anywhere)
+// Scenario questions: written in the background once a module is known
 // =====================================================================
-function conceptSelect(topicId, selected, id = 'concept') {
-  const tree = P.flatTree(topicId);
-  const kids = new Set(tree.filter((x) => x.node.parentId).map((x) => x.node.parentId));
-  let html = `<select id="${id}" name="concept" required><option value="">Choose a concept…</option>`;
-  let open = false;
-  for (const { node, depth } of tree) {
-    if (kids.has(node.id)) {
-      if (depth === 0) { if (open) html += '</optgroup>'; html += `<optgroup label="${esc(node.title)}">`; open = true; }
-      else html += `<option disabled>${'  '.repeat(depth - 1)}${esc(node.title)}</option>`;
-    } else html += `<option value="${node.id}" ${node.id === selected ? 'selected' : ''}>${'   '.repeat(Math.max(0, depth - 1))}${esc(node.title)}</option>`;
-  }
-  return html + (open ? '</optgroup>' : '') + '</select>';
+let writingScenarios = false;
+
+async function autoScenarios(topicId) {
+  if (writingScenarios || !AI.aiReady() || !navigator.onLine) return;
+  const t = get('topics', topicId);
+  if (!t) return;
+  const targets = P.needScenarios(topicId).slice(0, 2);
+  if (!targets.length) return;
+  writingScenarios = true;
+  let made = 0;
+  try {
+    for (const c of targets) made += (await writeScenarios(t, c, 3)).length;
+  } catch (e) { console.warn('scenario questions', e); }
+  writingScenarios = false;
+  if (made) toast(`${made} new scenario questions for ${targets.map((c) => c.title).join(' and ')}. They show up in your daily session.`, { type: 'ok', ms: 6000 });
 }
 
-function openCapture({ conceptId = '' } = {}) {
-  const topics = all('topics');
-  if (!topics.length) return toast('Create a topic first.');
-  const fromConcept = conceptId ? get('concepts', conceptId) : null;
-  const lastTopic = localStorage.getItem('lastTopic');
-  const topicId = fromConcept?.topicId || (topics.some((t) => t.id === lastTopic) ? lastTopic : topics[0].id);
-  const box = modal(`<div class="row between"><h2>Add knowledge</h2><button class="icon" id="cap-close" title="Close (Esc)">✕</button></div><div id="cap-composer"></div>`, { wide: true });
-  $('#cap-close', box).onclick = closeModal;
-  mountComposer($('#cap-composer', box), {
-    topicId, conceptId, pickConcept: true,
-    onSaved: (c) => {
-      try { localStorage.setItem('lastTopic', c.topicId); } catch { /* ignore */ }
-      closeModal();
-      toast(`Saved to ${c.title}`, { type: 'ok', action: location.hash === `#concept-${c.id}` ? null : { label: 'Open', run: () => go(`#concept-${c.id}`) } });
-      if (location.hash === `#concept-${c.id}` || location.hash.startsWith('#topic-') || location.hash === '#today' || !location.hash) rerender();
-    },
-  });
+async function writeScenarios(t, concept, count) {
+  const own = all('cards').filter((c) => c.conceptId === concept.id && c.status === 'active' && P.isKnowledge(c));
+  if (!own.length) return [];
+  // neighbouring modules give material for tempting wrong options
+  const sibs = concept.parentId ? P.childrenOf(t.id, concept.parentId).filter((s) => s.id !== concept.id).map((s) => s.id) : [];
+  const near = all('cards').filter((c) => sibs.includes(c.conceptId) && c.status === 'active' && P.isKnowledge(c)).slice(0, 20);
+  const cards = [...own, ...near].map((c) => ({ id: c.id, conceptId: c.conceptId, concept: get('concepts', c.conceptId).title, front: c.front, back: c.back }));
+  const existing = all('cards').filter((c) => c.conceptId === concept.id && P.isQuiz(c)).map((c) => c.front);
+  const qs = await AI.generateQuiz({ topic: t, scope: `${concept.title}. Every question must test the cards of "${concept.title}"; cards of other modules are only for wrong options.`, cards, count, existing });
+  const mine = qs.map((q) => ({ ...q, conceptId: concept.id }));
+  return mine.length ? M.addQuizQuestions(t.id, mine) : [];
 }
 
 // =====================================================================
-// Inbox (approve AI drafts)
-// =====================================================================
-function renderInbox() {
-  const drafts = all('cards').filter((c) => c.status === 'draft');
-  const byConcept = new Map();
-  for (const d of drafts) { if (!byConcept.has(d.conceptId)) byConcept.set(d.conceptId, []); byConcept.get(d.conceptId).push(d); }
-  view().innerHTML = `
-    <header class="page-head"><div><h1>Inbox</h1><p class="sub">AI drafts wait here until you accept them. Only accepted cards are studied.</p></div>
-      ${drafts.length ? `<div class="row gap"><button class="btn danger ghost" id="del-all">Delete all</button><button class="btn primary" id="acc-all">Accept all ${drafts.length}</button></div>` : ''}</header>
-    ${drafts.length ? [...byConcept.entries()].map(([cid, list]) => {
-      const c = get('concepts', cid);
-      return `<section class="panel"><div class="row between wrap"><h3><a href="#concept-${cid}">${esc(c?.title || 'Unknown concept')}</a> <span class="count">${list.length}</span></h3>
-        <div class="row gap"><button class="btn small ghost danger" data-del-group="${cid}">Delete these</button><button class="btn small primary" data-acc-group="${cid}">Accept these</button></div></div>
-        <p class="sub">${esc(c ? P.pathOf(c).slice(0, -1).join(' › ') : '')}</p>
-        <div class="card-grid">${list.map(cardRow).join('')}</div></section>`;
-    }).join('') : `<div class="empty"><p>Nothing to review.</p><p class="sub">Generate cards on a concept page, or for a whole module from the skill tree.</p></div>`}`;
-  const after = () => { renderNav('inbox'); renderInbox(); };
-  $('#acc-all') && ($('#acc-all').onclick = async () => { await M.acceptCards(drafts.map((d) => d.id)); toast(`${drafts.length} cards accepted`, { type: 'ok' }); after(); });
-  $('#del-all') && ($('#del-all').onclick = async () => { if (await confirmBox(`Delete all ${drafts.length} drafts?`)) { await M.deleteCards(drafts.map((d) => d.id)); after(); } });
-  $$('[data-acc-group]').forEach((b) => (b.onclick = async () => { await M.acceptCards(byConcept.get(b.dataset.accGroup).map((d) => d.id)); after(); }));
-  $$('[data-del-group]').forEach((b) => (b.onclick = async () => { await M.deleteCards(byConcept.get(b.dataset.delGroup).map((d) => d.id)); after(); }));
-  bindCardActions(after);
-}
-
-// =====================================================================
-// Study session
+// Study session: knowledge cards plus scenario questions
 // =====================================================================
 function startDrill(conceptIds) {
   const q = P.drillQueue(conceptIds);
-  if (!q.length) return toast('These concepts have no active cards.');
+  if (!q.length) return toast('These modules have no active cards.');
   const first = get('concepts', conceptIds[0]);
-  session = { topicId: first.topicId, queue: q, done: 0, total: q.length, revealed: false, chosen: null, shownAt: Date.now(), undo: [], stats: { again: 0, ok: 0 }, drill: true };
+  session = newSession(first.topicId, q, true);
   go(`#study-${first.topicId}`);
 }
 
 function renderStudy(topicId) {
   const t = get('topics', topicId);
   if (!t) return go('#today');
-  if (!session || session.topicId !== topicId) {
-    const q = P.buildQueue(t);
-    session = { topicId, queue: q, done: 0, total: q.length, revealed: false, chosen: null, shownAt: Date.now(), undo: [], stats: { again: 0, ok: 0 }, drill: false };
-  }
+  if (!session || session.topicId !== topicId) session = newSession(topicId, P.buildQueue(t), false);
   drawStudy();
 }
 
@@ -976,40 +935,48 @@ function drawStudy() {
   const t = get('topics', s.topicId);
   if (!s.queue.length) {
     const p = P.topicPlan(t);
+    const later = nextDueToday(t);
     setFocus(false);
     view().innerHTML = `<div class="study-done panel"><h1>Done for now</h1>
       <p>${s.done} answers · ${s.stats.ok} remembered · ${s.stats.again} to repeat</p>
-      <p class="sub">Topic mastery ${pct(p.mastery.value)} · ${p.mastery.mastered} of ${p.mastery.leaves} concepts mastered</p>
-      <div class="row gap center"><a class="btn" href="#topic-${t.id}">Skill tree</a>${p.newLeft ? `<button class="btn" id="more">Learn 10 more new cards</button>` : ''}<a class="btn primary" href="#today">Back to Today</a></div></div>`;
+      ${later ? `<p class="sub">${later.n} card${later.n === 1 ? '' : 's'} come${later.n === 1 ? 's' : ''} back at ${later.at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })} for one more quick check.</p>` : ''}
+      <p class="sub">Topic mastery ${pct(p.mastery.value)} · ${p.mastery.mastered} of ${p.mastery.leaves} modules mastered</p>
+      <div class="row gap center">${p.newLeft ? `<button class="btn" id="more">Learn 10 more new cards</button>` : ''}<a class="btn primary" href="#today">Back to Today</a></div></div>`;
     session = null;
     $('#more') && ($('#more').onclick = () => startAhead(t.id));
+    autoScenarios(t.id);
     return;
   }
   const card = get('cards', s.queue[0]);
   if (!card || card.status !== 'active') { s.queue.shift(); return drawStudy(); }
   const concept = get('concepts', card.conceptId);
   const fresh = isNew(card);
-  const intervals = preview(card.srs);
   const now = new Date();
+  const mc = card.type === 'mc';
   let answer = '';
-  if (card.type === 'mc') {
+  if (mc) {
+    const order = s.order[card.id] || (s.order[card.id] = shuffle([...card.options.keys()]));
     const chosen = s.chosen;
-    answer = `<ol class="mc">${card.options.map((o, i) => {
-      const cls = chosen == null ? '' : i === card.correct ? 'right' : i === chosen ? 'wrong' : 'dim';
-      return `<li><button class="mc-opt ${cls}" data-opt="${i}" ${chosen != null ? 'disabled' : ''}><kbd>${i + 1}</kbd>${esc(o)}</button></li>`;
+    answer = `<ol class="mc">${order.map((oi, pos) => {
+      const st = chosen == null ? '' : oi === card.correct ? 'right' : oi === chosen ? 'wrong' : 'dim';
+      const mark = st === 'right' ? '✓' : st === 'wrong' ? '✕' : 'ABCDEF'[pos];
+      return `<li><button class="mc-opt ${st}" data-opt="${oi}" ${chosen != null ? 'disabled' : ''}><span class="badge">${mark}</span><span>${esc(card.options[oi])}</span><kbd>${pos + 1}</kbd></button></li>`;
     }).join('')}</ol>
-    ${chosen != null ? `<div class="feedback ${chosen === card.correct ? 'ok' : 'bad'}"><b>${chosen === card.correct ? 'Correct' : 'Not quite'}</b>${card.explanation ? `<div class="md">${md(card.explanation)}</div>` : ''}</div>
-      <div class="row center"><button class="btn primary big" id="continue">Continue <kbd>Space</kbd></button></div>` : ''}`;
+    ${chosen != null ? `<div class="feedback ${chosen === card.correct ? 'ok' : 'bad'}"><b>${chosen === card.correct ? 'Correct.' : 'Not quite.'}</b> ${card.explanation ? `<span class="md inline">${md(card.explanation)}</span>` : ''}</div>` : ''}`;
   }
   let below = '';
-  if (card.type !== 'mc' && !s.revealed) below = `<button class="btn reveal-btn" id="reveal">Show answer <kbd>Space</kbd></button>`;
-  else if (card.type !== 'mc') below = `<div class="grades" role="group" aria-label="How well did you know it?">${GRADES.map((g) => `<button class="grade g${g.grade}" data-grade="${g.grade}"><b>${g.label}</b><span>${humanInterval(now, intervals[g.grade])}</span><kbd>${g.key}</kbd></button>`).join('')}</div>`;
+  if (mc) below = s.chosen != null ? `<button class="btn reveal-btn" id="continue">Continue <kbd>Space</kbd></button>` : '';
+  else if (!s.revealed) below = `<button class="btn reveal-btn" id="reveal">Show answer <kbd>Space</kbd></button>`;
+  else {
+    const intervals = preview(card.srs);
+    below = `<div class="grades" role="group" aria-label="How well did you know it?">${GRADES.map((g) => `<button class="grade g${g.grade}" data-grade="${g.grade}"><b>${g.label}</b><span>${humanInterval(now, intervals[g.grade])}</span><kbd>${g.key}</kbd></button>`).join('')}</div>`;
+  }
   const total = s.done + s.queue.length;
   setFocus(true);
   view().innerHTML = `
     <div class="study">
       <div class="study-top">
-        <a href="#topic-${t.id}" class="end-link" aria-label="End session">✕<span> End session</span></a>
+        <a href="#today" class="end-link" aria-label="End session">✕<span> End session</span></a>
         <div class="progress" role="progressbar" aria-label="Progress" aria-valuenow="${s.done}" aria-valuemin="0" aria-valuemax="${total}"><span style="width:${(s.done / Math.max(1, total)) * 100}%"></span></div>
         <span class="sub nowrap">${s.drill ? 'Drill · ' : ''}${s.done + 1} of ${total}</span>
         ${s.undo.length ? '<button class="linkish" id="undo">Undo <kbd>Z</kbd></button>' : ''}
@@ -1017,15 +984,15 @@ function drawStudy() {
       <div class="study-stage">
         <div class="stack" aria-hidden="true"></div>
         <article class="study-card">
-          <div class="row between wrap gap"><a class="chip blue" href="#concept-${concept.id}">${esc(concept.title)}</a>${fresh ? '<span class="chip yellow">New card</span>' : ''}</div>
+          <div class="row between wrap gap"><a class="chip blue" href="#concept-${concept.id}">${esc(concept.title)}</a>${mc ? '<span class="chip yellow">Scenario</span>' : fresh ? '<span class="chip yellow">New card</span>' : ''}</div>
           <div class="question md">${md(card.front)}</div>
           ${card.image ? `<img class="card-img" src="${esc(card.image)}" alt="">` : ''}
-          ${card.type !== 'mc' && s.revealed ? `<div class="answer md">${md(card.back)}</div>` : ''}
-          ${card.type === 'mc' ? answer : ''}
+          ${!mc && s.revealed ? `<div class="answer md">${md(card.back)}</div>` : ''}
+          ${answer}
         </article>
       </div>
       <div class="study-below">${below}</div>
-      <div class="row center gap study-tools"><button class="linkish muted" id="edit-cur">Edit card (E)</button><button class="linkish muted" id="reset-cur">Reset card</button><button class="linkish muted" id="susp-cur">Suspend</button></div>
+      <div class="row center gap study-tools"><button class="linkish muted" id="edit-cur">Edit (E)</button><button class="linkish muted" id="susp-cur">Suspend</button><button class="linkish muted" id="reset-cur">Reset</button></div>
     </div>`;
   s.cardId = card.id;
   $('#reveal') && ($('#reveal').onclick = reveal);
@@ -1035,7 +1002,7 @@ function drawStudy() {
   $('#undo') && ($('#undo').onclick = undo);
   $('#edit-cur').onclick = () => cardEditor({ concept, card, after: drawStudy });
   $('#susp-cur').onclick = async () => { await M.updateCard(card.id, { status: 'suspended' }); s.queue.shift(); toast('Card suspended'); drawStudy(); };
-  $('#reset-cur').onclick = async () => { if (await confirmBox('Reset this card? It forgets its learning history and comes back as a new card.', { ok: 'Reset' })) { await M.resetCard(card.id); toast('Card reset'); drawStudy(); } };
+  $('#reset-cur').onclick = async () => { if (await confirmBox('Reset this card? It forgets its learning history and comes back as new.', { ok: 'Reset' })) { await M.resetCard(card.id); toast('Card reset'); drawStudy(); } };
 }
 
 function reveal() { session.revealed = true; drawStudy(); }
@@ -1056,6 +1023,7 @@ async function grade(g) {
   const card = get('cards', id);
   if (new Date(card.srs.due).getTime() - Date.now() < 20 * 60000) s.queue.splice(Math.min(s.queue.length, 4), 0, id);
   s.revealed = false; s.chosen = null; s.shownAt = Date.now();
+  delete s.order[id];
   drawStudy();
 }
 
@@ -1081,7 +1049,8 @@ function studyKeys(e) {
   if (e.key === 'z' || e.key === 'Z') { e.preventDefault(); return undo(); }
   if (e.key === 'e' || e.key === 'E') { e.preventDefault(); return cardEditor({ concept: get('concepts', card.conceptId), card, after: drawStudy }); }
   if (card.type === 'mc') {
-    if (s.chosen == null && /^[1-9]$/.test(e.key)) { e.preventDefault(); return choose(Number(e.key) - 1); }
+    const order = s.order[card.id] || [];
+    if (s.chosen == null && /^[1-9]$/.test(e.key)) { const oi = order[Number(e.key) - 1]; if (oi != null) { e.preventDefault(); return choose(oi); } }
     if (s.chosen != null && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); return grade(s.chosen === card.correct ? Rating.Good : Rating.Again); }
     return;
   }
@@ -1093,157 +1062,176 @@ function studyKeys(e) {
   }
 }
 
-// =====================================================================
-// Quiz mode: exam-style multiple choice, separate from daily reviews
-// =====================================================================
-let quiz = null; // running quiz round
+function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 
-function modulesOf(topicId) {
-  // groups whose children are leaves = modules; fall back to top-level groups
-  const tree = P.flatTree(topicId);
-  const kids = new Set(tree.filter((x) => x.node.parentId).map((x) => x.node.parentId));
-  return tree.map((x) => x.node).filter((n) => kids.has(n.id) && P.childrenOf(topicId, n.id).every((ch) => !kids.has(ch.id)));
-}
+// =====================================================================
+// Mock exam: mixed scenario questions, a timer, results at the end
+// =====================================================================
+let quiz = null; // running mock exam
+const SEC_PER_Q = 90;
 
-function renderQuiz(topicId) {
+function renderExam(topicId) {
   const topics = all('topics');
   const t = get('topics', topicId) || topics[0];
   if (!t) return go('#today');
-  if (quiz && quiz.topicId === t.id) return drawQuiz();
-  const mods = modulesOf(t.id);
-  const allIds = P.leaves(t.id).map((l) => l.id);
-  const total = P.quizStats(allIds);
-  const modStats = mods.map((mod) => ({ mod, q: P.quizStats(P.descendantLeaves(mod).map((l) => l.id)) }));
-  const readyCount = modStats.filter((x) => x.q.ready).length;
-  // weakest concept by quiz answers
-  const byConcept = new Map();
-  for (const c of all('cards')) {
-    if (!P.isQuiz(c) || !c.quiz?.n || !allIds.includes(c.conceptId)) continue;
-    const e = byConcept.get(c.conceptId) || { n: 0, right: 0 };
-    e.n += c.quiz.n; e.right += c.quiz.right; byConcept.set(c.conceptId, e);
-  }
-  const weakest = [...byConcept.entries()].filter(([, e]) => e.right < e.n).sort((a, b) => a[1].right / a[1].n - b[1].right / b[1].n)[0];
+  if (quiz && quiz.topicId === t.id) return drawExam();
+  const leafIds = P.leaves(t.id).map((l) => l.id);
+  const pool = P.quizStats(leafIds).questions;
+  const withCards = P.leaves(t.id).filter((l) => all('cards').filter((c) => c.conceptId === l.id && c.status === 'active' && P.isKnowledge(c)).length >= 2);
+  const mocks = (t.mocks || []).slice().reverse();
+  const full = Math.min(40, pool);
   view().innerHTML = `
-    <header class="page-head"><div><p class="eyebrow">${esc(t.name)} · exam-style multiple choice, separate from daily reviews</p><h1>Quiz</h1></div>
-      <div class="row gap wrap">${topics.length > 1 ? `<select id="quiz-topic" aria-label="Topic">${topics.map((x) => `<option value="${x.id}" ${x.id === t.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>` : ''}
-        <button class="btn primary" id="mixed" ${total.questions ? '' : 'disabled'}>Mixed quiz · 20 questions</button></div></header>
+    <header class="page-head"><div><p class="eyebrow">${esc(t.name)}</p><h1>Mock exam</h1>
+      <p class="sub">Mixed scenario questions from all modules, against the clock. You see the answers at the end, like in the real exam.</p></div>
+      ${topics.length > 1 ? `<select id="exam-topic" aria-label="Topic">${topics.map((x) => `<option value="${x.id}" ${x.id === t.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>` : ''}</header>
     <section class="stat-tiles">
-      <div class="panel"><p class="sub">Recent answers</p><p class="big">${total.score == null ? '–' : pct(total.score)}</p><p class="sub">${total.answered ? `${total.answered} questions answered` : 'No quiz taken yet'}</p></div>
-      <div class="panel"><p class="sub">Ready for a quiz</p><p class="big">${readyCount} <small>of ${mods.length} modules</small></p><p class="sub">Most of their cards learned</p></div>
-      ${weakest ? `<a class="panel tile-yellow" href="#concept-${weakest[0]}"><p class="sub">Worth another look</p><p class="strong">${esc(get('concepts', weakest[0]).title)}</p><p class="sub">${weakest[1].n - weakest[1].right} of ${weakest[1].n} answers missed</p></a>` : `<div class="panel tile-yellow"><p class="sub">How it works</p><p class="strong">Built from your cards</p><p class="sub">Wrong answers come from neighbouring concepts, so they are tempting.</p></div>`}
+      <div class="panel"><p class="sub">Questions available</p><p class="big">${pool}</p><p class="sub">from ${new Set(all('cards').filter((c) => P.isQuiz(c) && c.topicId === t.id && c.status === 'active').map((c) => c.conceptId)).size} modules</p></div>
+      <div class="panel"><p class="sub">Last mock</p><p class="big">${mocks[0] ? pct(mocks[0].right / mocks[0].n) : '–'}</p><p class="sub">${mocks[0] ? `${mocks[0].right} of ${mocks[0].n} · ${fmtDate(mocks[0].at)}` : 'None taken yet'}</p></div>
+      <div class="panel tile-yellow"><p class="sub">Pass mark</p><p class="big">70%</p><p class="sub">PL-300 needs 700 of 1000 points</p></div>
     </section>
-    <div class="panel quiz-list">${modStats.map(({ mod, q }) => {
-      const parent = mod.parentId ? get('concepts', mod.parentId) : null;
-      const learned = q.knowledge ? q.seen / q.knowledge : 0;
-      return `<div class="quiz-row">
-        <div class="q-name"><b>${esc(mod.title)}</b><p class="sub">${parent ? `${esc(parent.title)} · ` : ''}${q.questions ? `${q.questions} questions` : 'no questions yet'}</p></div>
-        <div class="q-learned">${bar(learned, !q.knowledge)}<span class="sub">${q.knowledge ? `${q.seen} of ${q.knowledge} cards learned` : 'no cards yet'}</span></div>
-        <span class="q-score ${q.score == null ? 'none' : ''}">${q.score == null ? '–' : pct(q.score)}</span>
-        <div class="q-actions">
-          <button class="btn small" data-genq="${mod.id}" ${AI.aiReady() && q.knowledge >= 2 ? '' : 'disabled'} title="${q.knowledge < 2 ? 'Needs at least 2 knowledge cards' : q.ready ? 'Write new questions from your cards' : 'Works now, but learn the cards first for the best effect'}">${q.questions ? '＋ Questions' : 'Make questions'}</button>
-          <button class="btn small ${q.ready && q.questions ? 'primary' : ''}" data-startq="${mod.id}" ${q.questions ? '' : 'disabled'}>Start</button>
-        </div></div>`;
-    }).join('')}</div>`;
-  $('#quiz-topic') && ($('#quiz-topic').onchange = (e) => go(`#quiz-${e.target.value}`));
-  $('#mixed').onclick = () => startQuiz(t.id, allIds, 'Mixed quiz', 20);
-  $$('[data-startq]').forEach((b) => (b.onclick = () => { const mod = get('concepts', b.dataset.startq); startQuiz(t.id, P.descendantLeaves(mod).map((l) => l.id), mod.title, 10); }));
-  $$('[data-genq]').forEach((b) => (b.onclick = () => makeQuestions(t, get('concepts', b.dataset.genq), b)));
+    <section class="panel exam-start">
+      ${pool >= 5 ? `<div class="row gap wrap">
+          <button class="btn primary big" id="start-full">Start · ${full} questions · ${Math.round((full * SEC_PER_Q) / 60)} min</button>
+          ${pool > 12 ? `<button class="btn big" id="start-short">Short round · 10 questions · 15 min</button>` : ''}
+        </div>` : `<p><b>Not enough questions yet.</b> Scenario questions are written for a module once you have learned its cards. You can also write them now for every module that has cards.</p>`}
+      ${AI.aiReady() && withCards.length ? `<p class="sub top-gap">${withCards.length} module${withCards.length === 1 ? ' has' : 's have'} cards. <button class="btn small" id="write-all">Write 3 more questions for each</button></p>` : ''}
+    </section>
+    ${mocks.length ? `<section class="panel"><h3>Earlier mocks</h3><ul class="mock-list">${mocks.map((m) => `<li><span>${fmtDate(m.at)}</span>${bar(m.right / m.n)}<b>${pct(m.right / m.n)}</b><span class="sub">${m.right} of ${m.n} · ${m.minutes} min</span></li>`).join('')}</ul></section>` : ''}`;
+  $('#exam-topic') && ($('#exam-topic').onchange = (e) => go(`#exam-${e.target.value}`));
+  $('#start-full') && ($('#start-full').onclick = () => startExam(t.id, full));
+  $('#start-short') && ($('#start-short').onclick = () => startExam(t.id, 10));
+  $('#write-all') && ($('#write-all').onclick = async (e) => {
+    const btn = e.target;
+    busy(btn, true);
+    let made = 0;
+    for (const [i, c] of withCards.entries()) {
+      btn.innerHTML = `<span class="spin"></span>${i + 1} of ${withCards.length}`;
+      try { made += (await writeScenarios(t, c, 3)).length; } catch (err) { toast(`${c.title}: ${err.message}`, { type: 'error', ms: 6000 }); if (err instanceof AI.AIError && /key|reach|provider|allowed/i.test(err.message)) break; }
+    }
+    toast(`${made} questions written`, { type: 'ok' });
+    renderExam(t.id);
+  });
 }
 
-async function makeQuestions(t, mod, btn) {
-  const leaves = P.descendantLeaves(mod);
-  const byId = new Map(leaves.map((l) => [l.id, l]));
-  const cards = all('cards').filter((c) => byId.has(c.conceptId) && c.status === 'active' && P.isKnowledge(c))
-    .map((c) => ({ id: c.id, conceptId: c.conceptId, concept: byId.get(c.conceptId).title, front: c.front, back: c.back }));
-  const existing = all('cards').filter((c) => byId.has(c.conceptId) && P.isQuiz(c)).map((c) => c.front);
-  const count = Math.max(3, Math.min(10, Math.round(cards.length * 0.6)));
-  busy(btn, true, 'Writing…');
-  try {
-    const qs = await AI.generateQuiz({ topic: t, scope: `${mod.title} (${P.pathOf(mod).slice(0, -1).join(' > ')})`, cards, count, existing });
-    if (!qs.length) throw new Error('No questions came back. Try again.');
-    await M.addQuizQuestions(t.id, qs);
-    toast(`${qs.length} questions ready for ${mod.title}`, { type: 'ok' });
-    renderQuiz(t.id);
-  } catch (err) { busy(btn, false); toast(err.message, { type: 'error', ms: 7000 }); }
+function startExam(topicId, n) {
+  const leafIds = P.leaves(topicId).map((l) => l.id);
+  const ids = P.quizQueue(leafIds, n);
+  if (!ids.length) return toast('No questions yet.');
+  quiz = { topicId, ids, i: 0, answers: {}, flagged: new Set(), start: Date.now(), limit: ids.length * SEC_PER_Q * 1000, order: ids.map((id) => shuffle([...get('cards', id).options.keys()])), finished: false };
+  clearInterval(examTimer);
+  examTimer = setInterval(tickExam, 1000);
+  go(`#exam-${topicId}`);
+  drawExam();
 }
 
-function startQuiz(topicId, conceptIds, title, n) {
-  const ids = P.quizQueue(conceptIds, n);
-  if (!ids.length) return toast('No questions yet. Make some first.');
-  quiz = { topicId, title, ids, i: 0, chosen: null, right: 0, missed: [], order: ids.map((id) => shuffle([...get('cards', id).options.keys()])) };
-  drawQuiz();
+let examTimer = null;
+function tickExam() {
+  if (!quiz || quiz.finished) { clearInterval(examTimer); return; }
+  const left = quiz.limit - (Date.now() - quiz.start);
+  const el = $('#exam-clock');
+  if (el) { el.textContent = clock(left); el.classList.toggle('low', left < 5 * 60000); }
+  if (left <= 0) finishExam();
 }
+const clock = (ms) => { const s = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
-function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
-
-function drawQuiz() {
+function drawExam() {
   const q = quiz;
-  if (q.i >= q.ids.length) {
-    setFocus(false);
-    const share = q.right / q.ids.length;
-    const weak = [...new Set(q.missed.map((id) => get('cards', id)?.conceptId).filter(Boolean))];
-    view().innerHTML = `<div class="study-done panel"><h1>${pct(share)}</h1><p>${q.right} of ${q.ids.length} right · ${esc(q.title)}</p>
-      ${weak.length ? `<p class="sub">Worth another look:</p><ul class="weak-list">${weak.map((cid) => `<li><a href="#concept-${cid}">${esc(get('concepts', cid).title)}</a></li>`).join('')}</ul>` : '<p class="sub">No misses. Nice.</p>'}
-      <div class="row gap center">${weak.length ? `<button class="btn" id="drill-weak">Drill those cards</button>` : ''}<button class="btn primary" id="back-quiz">Back to quiz overview</button></div></div>`;
-    const topicId = q.topicId;
-    quiz = null;
-    $('#back-quiz').onclick = () => renderQuiz(topicId);
-    $('#drill-weak') && ($('#drill-weak').onclick = () => startDrill(weak));
-    return;
-  }
+  if (q.finished) return drawExamResult();
   const card = get('cards', q.ids[q.i]);
-  if (!card) { q.i++; return drawQuiz(); }
-  const concept = get('concepts', card.conceptId);
-  const order = q.order[q.i];
-  const chosen = q.chosen;
+  if (!card) { q.ids.splice(q.i, 1); q.order.splice(q.i, 1); if (!q.ids.length) { quiz = null; return renderExam(q.topicId); } q.i = Math.min(q.i, q.ids.length - 1); return drawExam(); }
+  const chosen = q.answers[card.id];
   setFocus(true);
   view().innerHTML = `
-    <div class="study quiz-q">
+    <div class="study exam">
       <div class="study-top">
-        <button class="end-link linkish" id="end-quiz" aria-label="End quiz">✕<span> End quiz</span></button>
-        <div class="progress" role="progressbar" aria-label="Progress" aria-valuenow="${q.i}" aria-valuemin="0" aria-valuemax="${q.ids.length}"><span style="width:${(q.i / q.ids.length) * 100}%"></span></div>
-        <span class="sub nowrap">${q.i + 1} of ${q.ids.length}</span>
+        <button class="end-link linkish" id="end-exam">✕<span> Stop</span></button>
+        <span class="exam-clock" id="exam-clock">${clock(q.limit - (Date.now() - q.start))}</span>
+        <span class="sub nowrap">Question ${q.i + 1} of ${q.ids.length}</span>
+        <button class="btn small" id="finish">Finish</button>
       </div>
       <article class="study-card">
-        <div class="row between wrap gap"><span class="chip">Quiz · ${esc(q.title)}</span>${chosen != null ? `<a class="chip blue" href="#concept-${concept.id}">${esc(concept.title)}</a>` : ''}</div>
         <div class="question md">${md(card.front)}</div>
-        <ol class="mc">${order.map((oi, pos) => {
-          const st = chosen == null ? '' : oi === card.correct ? 'right' : oi === chosen ? 'wrong' : 'dim';
-          const mark = st === 'right' ? '✓' : st === 'wrong' ? '✕' : 'ABCDEF'[pos];
-          return `<li><button class="mc-opt ${st}" data-opt="${oi}" ${chosen != null ? 'disabled' : ''}><span class="badge">${mark}</span><span>${esc(card.options[oi])}</span><kbd>${pos + 1}</kbd></button></li>`;
-        }).join('')}</ol>
-        ${chosen != null ? `<div class="feedback ${chosen === card.correct ? 'ok' : 'bad'}"><b>${chosen === card.correct ? 'Correct.' : 'Not quite.'}</b> ${card.explanation ? `<span class="md inline">${md(card.explanation)}</span>` : ''}</div>` : ''}
+        <ol class="mc">${q.order[q.i].map((oi, pos) => `<li><button class="mc-opt ${chosen === oi ? 'picked' : ''}" data-opt="${oi}"><span class="badge">${'ABCDEF'[pos]}</span><span>${esc(card.options[oi])}</span><kbd>${pos + 1}</kbd></button></li>`).join('')}</ol>
       </article>
-      <div class="study-below">${chosen != null ? `<button class="btn reveal-btn" id="next-q">${q.i + 1 < q.ids.length ? 'Next question' : 'See result'} <kbd>Space</kbd></button>` : ''}</div>
-      <div class="row center gap study-tools"><button class="linkish muted" id="edit-q">Edit question</button><button class="linkish muted" id="del-q">Remove question</button></div>
+      <div class="row between exam-nav">
+        <button class="btn" id="prev" ${q.i ? '' : 'disabled'}>← Back</button>
+        <button class="btn ghost ${q.flagged.has(card.id) ? 'flagged' : ''}" id="flag">${q.flagged.has(card.id) ? '⚑ Marked for review' : '⚐ Mark for review'}</button>
+        <button class="btn primary" id="next">${q.i + 1 < q.ids.length ? 'Next →' : 'Review answers'}</button>
+      </div>
+      <div class="exam-grid" aria-label="Questions">${q.ids.map((id, n) => `<button class="${n === q.i ? 'cur' : ''} ${q.answers[id] != null ? 'done' : ''} ${q.flagged.has(id) ? 'flag' : ''}" data-jump="${n}">${n + 1}</button>`).join('')}</div>
     </div>`;
-  $$('[data-opt]').forEach((b) => (b.onclick = () => answerQuiz(Number(b.dataset.opt))));
-  $('#next-q') && ($('#next-q').onclick = nextQuiz);
-  $('#end-quiz').onclick = () => { const id = q.topicId; quiz = null; renderQuiz(id); };
-  $('#edit-q').onclick = () => cardEditor({ concept, card, after: drawQuiz });
-  $('#del-q').onclick = async () => { await M.deleteCards([card.id]); q.ids.splice(q.i, 1); q.order.splice(q.i, 1); q.chosen = null; toast('Question removed'); drawQuiz(); };
+  $$('[data-opt]').forEach((b) => (b.onclick = () => { q.answers[card.id] = Number(b.dataset.opt); drawExam(); }));
+  $('#prev').onclick = () => { q.i--; drawExam(); };
+  $('#next').onclick = () => { if (q.i + 1 < q.ids.length) { q.i++; drawExam(); } else confirmFinish(); };
+  $('#flag').onclick = () => { q.flagged.has(card.id) ? q.flagged.delete(card.id) : q.flagged.add(card.id); drawExam(); };
+  $('#finish').onclick = confirmFinish;
+  $$('[data-jump]').forEach((b) => (b.onclick = () => { q.i = Number(b.dataset.jump); drawExam(); }));
+  $('#end-exam').onclick = async () => { if (await confirmBox('Stop this mock exam? Your answers are not saved.', { ok: 'Stop' })) { const id = q.topicId; quiz = null; clearInterval(examTimer); renderExam(id); } };
 }
 
-async function answerQuiz(oi) {
+async function confirmFinish() {
   const q = quiz;
-  if (!q || q.chosen != null) return;
+  const open = q.ids.filter((id) => q.answers[id] == null).length;
+  const flagged = q.flagged.size;
+  const msg = open || flagged ? `${open ? `${open} question${open === 1 ? ' is' : 's are'} unanswered. ` : ''}${flagged ? `${flagged} marked for review. ` : ''}Finish anyway?` : 'Finish and see your result?';
+  if (await confirmBox(msg, { ok: 'Finish', danger: false })) finishExam();
+}
+
+async function finishExam() {
+  const q = quiz;
+  if (!q || q.finished) return;
+  q.finished = true;
+  clearInterval(examTimer);
+  q.minutes = Math.max(1, Math.round((Date.now() - q.start) / 60000));
+  q.right = q.ids.filter((id) => q.answers[id] === get('cards', id)?.correct).length;
+  for (const id of q.ids) if (q.answers[id] != null) await M.recordQuizAnswer(id, q.answers[id] === get('cards', id).correct);
+  await M.saveMock(q.topicId, { n: q.ids.length, right: q.right, minutes: q.minutes });
+  drawExamResult();
+}
+
+function drawExamResult() {
+  const q = quiz;
+  setFocus(false);
+  const share = q.right / q.ids.length;
+  const byMod = new Map();
+  for (const id of q.ids) {
+    const c = get('cards', id);
+    if (!c) continue;
+    const e = byMod.get(c.conceptId) || { n: 0, right: 0 };
+    e.n++; if (q.answers[id] === c.correct) e.right++;
+    byMod.set(c.conceptId, e);
+  }
+  const mods = [...byMod.entries()].sort((a, b) => a[1].right / a[1].n - b[1].right / b[1].n);
+  const weak = mods.filter(([, e]) => e.right < e.n).map(([cid]) => cid);
+  const missed = q.ids.filter((id) => q.answers[id] !== get('cards', id)?.correct);
+  view().innerHTML = `
+    <div class="exam-result">
+      <section class="panel result-head ${share >= 0.7 ? 'pass' : 'fail'}">
+        <h1>${pct(share)}</h1><p><b>${share >= 0.7 ? 'Above the pass mark.' : 'Below the 70% pass mark.'}</b> ${q.right} of ${q.ids.length} right in ${q.minutes} min.</p>
+        <div class="row gap wrap">${weak.length ? `<button class="btn primary" id="drill-weak">Drill the ${weak.length} weakest module${weak.length === 1 ? '' : 's'}</button>` : ''}<button class="btn" id="back-exam">Back</button></div>
+      </section>
+      <section class="panel"><h3>By module</h3><ul class="weak">${mods.map(([cid, e]) => `<li><a href="#concept-${cid}">${esc(get('concepts', cid)?.title || '')}</a>${bar(e.right / e.n)}<span class="num">${e.right}/${e.n}</span></li>`).join('')}</ul></section>
+      ${missed.length ? `<section class="panel"><h3>Review your misses <span class="count">${missed.length}</span></h3>${missed.map((id) => {
+        const c = get('cards', id);
+        const a = q.answers[id];
+        return `<div class="miss"><div class="md">${md(c.front)}</div>
+          <p class="sub">${a == null ? 'Not answered' : `Your answer: <s>${esc(c.options[a])}</s>`}</p>
+          <p><b>Right: ${esc(c.options[c.correct])}</b></p>${c.explanation ? `<div class="sub md">${md(c.explanation)}</div>` : ''}</div>`;
+      }).join('')}</section>` : ''}
+    </div>`;
+  const topicId = q.topicId;
+  $('#back-exam').onclick = () => { quiz = null; renderExam(topicId); };
+  $('#drill-weak') && ($('#drill-weak').onclick = () => { quiz = null; startDrill(weak); });
+}
+
+function examKeys(e) {
+  const q = quiz;
+  if (!q || q.finished) return;
   const card = get('cards', q.ids[q.i]);
-  q.chosen = oi;
-  const right = oi === card.correct;
-  if (right) q.right++; else q.missed.push(card.id);
-  drawQuiz();
-  await M.recordQuizAnswer(card.id, right);
-}
-
-function nextQuiz() { quiz.i++; quiz.chosen = null; drawQuiz(); }
-
-function quizKeys(e) {
-  const q = quiz;
-  if (!q || q.i >= q.ids.length) return;
-  if (q.chosen == null && /^[1-9]$/.test(e.key)) {
-    const oi = q.order[q.i][Number(e.key) - 1];
-    if (oi != null) { e.preventDefault(); answerQuiz(oi); }
-  } else if (q.chosen != null && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); nextQuiz(); }
+  if (/^[1-9]$/.test(e.key)) { const oi = q.order[q.i][Number(e.key) - 1]; if (oi != null) { e.preventDefault(); q.answers[card.id] = oi; drawExam(); } }
+  else if (e.key === 'ArrowRight' || e.key === 'Enter') { e.preventDefault(); if (q.i + 1 < q.ids.length) { q.i++; drawExam(); } }
+  else if (e.key === 'ArrowLeft') { e.preventDefault(); if (q.i) { q.i--; drawExam(); } }
+  else if (e.key === 'f' || e.key === 'F') { e.preventDefault(); q.flagged.has(card.id) ? q.flagged.delete(card.id) : q.flagged.add(card.id); drawExam(); }
 }
 
 // =====================================================================

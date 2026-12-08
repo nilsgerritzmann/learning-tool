@@ -29,19 +29,55 @@ function conceptRecord(topicId, parentId, title, order, extra = {}) {
 }
 
 export async function createPl300Topic(deadline) {
+  // Two levels only: learning paths, and their modules as the concepts you study.
+  // A module's units are kept as reading links, not as nodes of their own.
   const t = await createTopic({ name: PL300.name, goal: PL300.goal, deadline });
+  await put('topics', { ...t, template: 'pl300', treeVersion: 2 });
   const rows = [];
   PL300.paths.forEach((p, i) => {
     const pathNode = conceptRecord(t.id, null, p.t, i, { url: p.u });
     rows.push(pathNode);
     p.m.forEach((m, j) => {
-      const modNode = conceptRecord(t.id, pathNode.id, m.t, j, { url: m.u });
-      rows.push(modNode);
-      m.c.forEach(([title, slug], k) => rows.push(conceptRecord(t.id, modNode.id, title, k, { url: slug ? UNIT_BASE + slug : '' })));
+      const units = m.c.map(([title, slug]) => ({ title, url: slug ? UNIT_BASE + slug : '' }));
+      rows.push(conceptRecord(t.id, pathNode.id, m.t, j, { url: m.u, units }));
     });
   });
   await putMany('concepts', rows);
-  return t;
+  return get('topics', t.id);
+}
+
+/**
+ * Trim a three-level tree (path > module > unit) to two levels: every unit is folded
+ * into its module. Cards, material, history and notes move to the module; the unit
+ * becomes a reading link. Safe to run more than once and on several devices.
+ */
+export async function flattenUnits(topic) {
+  if (topic.treeVersion >= 2) return false;
+  const concepts = all('concepts').filter((c) => c.topicId === topic.id);
+  const byParent = new Map();
+  for (const c of concepts) if (c.parentId) { if (!byParent.has(c.parentId)) byParent.set(c.parentId, []); byParent.get(c.parentId).push(c); }
+  const modules = concepts.filter((c) => c.parentId && byParent.has(c.id) && !concepts.find((x) => x.id === c.parentId)?.parentId);
+  if (!modules.length) { await put('topics', { ...topic, treeVersion: 2 }); return false; }
+  const rank = { core: 0, exam: 1, deep: 2 };
+  for (const mod of modules) {
+    const units = (byParent.get(mod.id) || []).sort((a, b) => a.order - b.order);
+    const ids = new Set(units.map((u) => u.id));
+    const move = (store) => all(store).filter((x) => ids.has(x.conceptId)).map((x) => ({ ...x, conceptId: mod.id }));
+    await putMany('cards', move('cards'));
+    await putMany('snippets', move('snippets'));
+    await putMany('reviews', move('reviews'));
+    const notes = units.filter((u) => u.note && u.note.trim()).map((u) => `## ${u.title}\n\n${u.note.trim()}`);
+    const depth = units.map((u) => u.depth).filter(Boolean).sort((a, b) => rank[b] - rank[a])[0];
+    await put('concepts', {
+      ...mod,
+      units: units.map((u) => ({ title: u.title, url: u.url || '' })),
+      note: [mod.note, ...notes].filter((x) => x && x.trim()).join('\n\n'),
+      depth: mod.depth || depth || undefined,
+    });
+    await delMany('concepts', units.map((u) => u.id));
+  }
+  await put('topics', { ...topic, treeVersion: 2 });
+  return true;
 }
 
 /**
@@ -180,7 +216,7 @@ export async function addQuizQuestions(topicId, questions) {
   const rows = questions.map((q) => ({
     id: uid(), topicId, conceptId: q.conceptId, type: 'mc', front: q.front, back: '',
     options: q.options, correct: q.correct, explanation: q.explanation || '', image: '',
-    sourceIds: [], status: 'active', origin: 'ai', srs: null, createdAt: now(),
+    sourceIds: [], status: 'active', origin: 'ai', srs: newSrs(), createdAt: now(),
   }));
   await putMany('cards', rows);
   return rows;
@@ -204,7 +240,13 @@ export async function deleteCards(ids) {
 export async function resetCard(id) {
   const c = get('cards', id);
   await delMany('reviews', all('reviews').filter((r) => r.cardId === id).map((r) => r.id));
-  return put('cards', { ...c, srs: c.type === 'mc' ? null : newSrs(), quiz: null });
+  return put('cards', { ...c, srs: newSrs(), quiz: null });
+}
+
+/** Save the result of a mock exam on the topic (last 10 kept). */
+export async function saveMock(topicId, result) {
+  const t = get('topics', topicId);
+  return put('topics', { ...t, mocks: [...(t.mocks || []), { ...result, at: now() }].slice(-10) });
 }
 
 /** Record an answer. Returns an undo function. */

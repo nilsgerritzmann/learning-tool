@@ -244,7 +244,8 @@ export async function generateQuiz({ topic, scope, cards, count = 8, existing = 
   const list = cards.map((c, i) => `${i + 1}. [${c.concept}] Q: ${c.front} | A: ${c.back}`).join('\n');
   const system = `You write exam-style multiple-choice questions for someone preparing for: ${topic.goal || topic.name}.
 Rules:
-- Each question tests one of the knowledge cards below, preferably as a short scenario or application ("You need to..., which ... should you use?") rather than repeating the card.
+- Write them like real certification exam items: a short scenario of 1 to 3 sentences (a company, a report, a data source, a requirement), then a question that asks what to do, which option to choose, or what will happen ("You need to..., what should you use?"). Never just ask for a definition or repeat a card's front.
+- Each question applies one of the knowledge cards below. Only test what the cards support.
 - Exactly 4 options. One is clearly correct. The 3 wrong options must be competitive: plausible, similar in length and style, ideally taken from neighbouring concepts in the list, so the learner has to know why they are wrong.
 - No "all of the above" or "none of the above". Do not put the answer in the question.
 - Explanation: one or two sentences on why the answer is right and why the closest wrong option is wrong.

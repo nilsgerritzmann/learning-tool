@@ -47,8 +47,9 @@ export function descendantLeaves(node) {
 }
 
 // ---------- cards & mastery ----------
-// Knowledge cards (flashcards) drive daily reviews, mastery and the plan.
-// Quiz questions (multiple choice) live in quiz mode only.
+// Knowledge cards (flashcards) drive mastery and the plan.
+// Scenario questions (multiple choice) join the daily session once a concept is known,
+// and make up the mock exam.
 export const isQuiz = (c) => c.type === 'mc';
 export const isKnowledge = (c) => !isQuiz(c);
 export const activeCards = (filter) => all('cards').filter((c) => c.status === 'active' && isKnowledge(c) && filter(c));
@@ -132,16 +133,21 @@ export function topicPlan(topic, now = new Date()) {
   // Concepts without cards will still need cards. Estimate them from the concepts that have some (default 6).
   const ls = leaves(topic.id);
   const withCards = ls.filter((l) => cards.some((c) => c.conceptId === l.id && c.status !== 'suspended'));
-  const perConcept = withCards.length >= 3 ? cards.filter((c) => c.status !== 'suspended').length / withCards.length : 2;
-  const missingConcepts = ls.length - withCards.length;
-  const estimatedMissing = Math.round(missingConcepts * perConcept);
+  const missing = ls.filter((l) => !withCards.includes(l));
+  const measured = withCards.length >= 3 ? cards.filter((c) => c.status !== 'suspended').length / withCards.length : null;
+  // without history: about one card per unit of a module, at least 2
+  const guess = (l) => Math.max(2, l.units?.length || 0);
+  const perConcept = measured ?? (missing.length ? missing.reduce((a, l) => a + guess(l), 0) / missing.length : 2);
+  const missingConcepts = missing.length;
+  const estimatedMissing = Math.round(measured != null ? missingConcepts * measured : missing.reduce((a, l) => a + guess(l), 0));
   const projectedNew = newCards.length + drafts + estimatedMissing;
   const newPerDay = projectedNew ? Math.ceil(projectedNew / learningDays) : 0;
   const introduced = newIntroducedToday(topic.id);
   const newToday = Math.max(0, Math.min(newCards.length, newPerDay - introduced));
   const reviewsPerDay = Math.max(dueToday.length, avgFuture) + newPerDay * 1.5; // young cards return a few times in week 1
   const minutesPerDay = Math.ceil((newPerDay * secNew + reviewsPerDay * secReview) / 60);
-  const minutesToday = Math.ceil((newToday * secNew + dueToday.length * secReview) / 60);
+  const scenariosToday = scenarioQueue(topic, now).length;
+  const minutesToday = Math.ceil((newToday * secNew + dueToday.length * secReview + scenariosToday * 45) / 60);
 
   let realistic = true, earliest = null, maxNewPerDay = null;
   if (deadline && minutesPerDay > s.dailyMaxMinutes) {
@@ -157,13 +163,45 @@ export function topicPlan(topic, now = new Date()) {
   const tm = topicMastery(topic.id, now);
   return {
     total: cards.length, active: active.length, drafts,
-    newLeft: newCards.length, dueToday: dueToday.length, newToday, projectedNew, missingConcepts, estimatedMissing, perConcept,
+    newLeft: newCards.length, dueToday: dueToday.length, newToday, scenariosToday, projectedNew, missingConcepts, estimatedMissing, perConcept,
     daysLeft, newPerDay, minutesPerDay, minutesToday, realistic, earliest, maxNewPerDay,
     mastery: tm, secNew, secReview,
   };
 }
 
-/** Build today's study queue for a topic: due reviews first by due date, new cards mixed in, in course order. */
+/**
+ * A concept is ready for scenario questions once every knowledge card of it has left the
+ * short learning phase (you have recalled it correctly on a later day).
+ */
+export function scenarioReady(conceptId) {
+  const cards = activeCards((c) => c.conceptId === conceptId);
+  return cards.length > 0 && cards.every((c) => c.srs && c.srs.state === State.Review);
+}
+
+export const NEW_SCENARIOS_PER_DAY = 5;
+
+/** Scenario questions for today's session: due ones, plus a few new ones of ready concepts. */
+export function scenarioQueue(topic, now = new Date()) {
+  const eod = endOfDay(now).getTime();
+  const qs = all('cards').filter((c) => c.topicId === topic.id && c.status === 'active' && isQuiz(c));
+  const due = qs.filter((c) => !isNew(c) && new Date(c.srs.due).getTime() <= eod).sort((a, b) => new Date(a.srs.due) - new Date(b.srs.due));
+  const t0 = startOfDay(now).getTime();
+  const qIds = new Set(qs.map((c) => c.id));
+  const introduced = all('reviews').filter((r) => qIds.has(r.cardId) && r.wasNew && new Date(r.at).getTime() >= t0).length;
+  const ready = new Map();
+  const fresh = qs.filter((c) => isNew(c) && (ready.has(c.conceptId) ? ready.get(c.conceptId) : ready.set(c.conceptId, scenarioReady(c.conceptId)).get(c.conceptId)))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    .slice(0, Math.max(0, NEW_SCENARIOS_PER_DAY - introduced));
+  return [...due, ...fresh].map((c) => c.id);
+}
+
+/** Concepts that are ready for scenario questions but have fewer than `min` of them. */
+export function needScenarios(topicId, min = 3) {
+  return leaves(topicId).filter((l) => scenarioReady(l.id) && all('cards').filter((c) => c.conceptId === l.id && isQuiz(c) && c.status === 'active').length < min);
+}
+
+/** Build today's study queue for a topic: due reviews first by due date, new cards mixed in, in course order,
+ *  and scenario questions woven in for concepts you already know. */
 export function buildQueue(topic, now = new Date(), extraNew = 0) {
   const plan = topicPlan(topic, now);
   const order = new Map(flatTree(topic.id).map((x, i) => [x.node.id, i]));
@@ -177,13 +215,18 @@ export function buildQueue(topic, now = new Date(), extraNew = 0) {
     .sort((a, b) => (order.get(a.conceptId) ?? 1e9) - (order.get(b.conceptId) ?? 1e9) || a.createdAt.localeCompare(b.createdAt))
     .slice(0, plan.newToday + extraNew);
   // mix: after every 3 reviews, one new card
-  const q = [];
+  const base = [];
   let i = 0, j = 0;
   while (i < due.length || j < fresh.length) {
-    for (let k = 0; k < 3 && i < due.length; k++) q.push(due[i++].id);
-    if (j < fresh.length) q.push(fresh[j++].id);
+    for (let k = 0; k < 3 && i < due.length; k++) base.push(due[i++].id);
+    if (j < fresh.length) base.push(fresh[j++].id);
   }
-  return q;
+  // one scenario question after every 3 cards, the rest at the end
+  const sc = scenarioQueue(topic, now);
+  const q = [];
+  let k = 0;
+  base.forEach((id, n) => { q.push(id); if ((n + 1) % 3 === 0 && k < sc.length) q.push(sc[k++]); });
+  return q.concat(sc.slice(k));
 }
 
 /** Only new cards beyond today's quota, in course order ("study ahead"). */
