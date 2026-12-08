@@ -175,6 +175,11 @@ const setHealth = (e, err) => health.set(e.id, err ? { state: STATE_OF[err.kind]
 const REST_MS = { limit: 10 * 60 * 1000, auth: 10 * 60 * 1000, busy: 90 * 1000 };
 export const lastAnswer = { label: '', fellBack: false };
 export const forgetRests = () => resting.clear();
+/** AIs of the chain that are being left alone right now: [{ id, label, until, why }] */
+export function restingList() {
+  const t = Date.now();
+  return activeChain().filter((e) => resting.get(e.id) > t).map((e) => ({ id: e.id, label: labelOf(e), until: resting.get(e.id), why: health.get(e.id)?.state || '' }));
+}
 
 async function runChain(args) {
   const all = activeChain();

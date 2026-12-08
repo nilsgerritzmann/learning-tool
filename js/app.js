@@ -4,6 +4,7 @@ import { all, get, settings, saveSettings } from './store.js';
 import * as M from './model.js';
 import * as P from './plan.js';
 import * as AI from './ai.js';
+import * as Q from './queue.js';
 import { readFile, ACCEPT } from './files.js';
 import { correctSet, isMulti, isRight } from './exam.js';
 import { GRADES, Rating, preview, humanInterval, recall, isNew } from './srs.js';
@@ -61,6 +62,17 @@ async function boot() {
   document.addEventListener('keydown', globalKeys);
   $('#capture-btn').onclick = () => openAdd();
   route();
+  let t = null;
+  Q.onQueue(() => {
+    clearTimeout(t);
+    t = setTimeout(() => {
+      const h = location.hash;
+      if (session || quiz || $('#modal') || document.activeElement?.closest?.('input, textarea')) return;
+      if (h.startsWith('#topic-') || h === '' || h === '#today') rerender();
+      else if (h.startsWith('#review-') && !$('.rv-row')) rerender();
+    }, 250);
+  });
+  Q.boot().catch((e) => console.error(e));
 }
 
 /** One-time data updates: fold units into modules, give scenario questions a schedule. */
@@ -70,8 +82,6 @@ async function migrateTopics() {
   if (await M.seedExamProfiles()) changed = true;
   const noSrs = all('cards').filter((c) => c.type === 'mc' && !c.srs);
   for (const c of noSrs) await M.updateCard(c.id, { srs: (await import('./srs.js')).newSrs() });
-  const drafts = all('cards').filter((c) => c.status === 'draft');
-  if (drafts.length) await M.acceptCards(drafts.map((c) => c.id));
   if (changed && !session && !quiz) rerender();
 }
 
@@ -87,7 +97,7 @@ function route() {
   if (name === 'today' || name === 'inbox') name = '';
   if (name === 'quiz') name = 'exam';
   renderNav(name, id);
-  const views = { '': renderDashboard, topic: renderTopic, concept: renderConcept, study: renderStudy, exam: renderExam, settings: renderSettings, new: renderNewTopic };
+  const views = { '': renderDashboard, topic: renderTopic, review: renderReview, concept: renderConcept, study: renderStudy, exam: renderExam, settings: renderSettings, new: renderNewTopic };
   (views[name] || renderDashboard)(id);
   view().focus({ preventScroll: true });
   window.scrollTo(0, 0);
@@ -110,7 +120,7 @@ const icon = (k, size = 18) => `<svg class="ic" width="${size}" height="${size}"
 
 function renderNav(name, id) {
   const topics = all('topics').sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  const cur = ['topic', 'study', 'exam'].includes(name) ? id : name === 'concept' ? get('concepts', id)?.topicId : '';
+  const cur = ['topic', 'study', 'exam'].includes(name) ? id : ['concept', 'review'].includes(name) ? get('concepts', id)?.topicId : '';
   const due = topics.reduce((n, t) => n + dueNowCount(t), 0);
   const topicHref = cur ? `#topic-${cur}` : topics[0] ? `#topic-${topics[0].id}` : '#new';
   $('#nav').innerHTML = `
@@ -122,7 +132,7 @@ function renderNav(name, id) {
   const tab = (href, on, ic, label, extra = '') => `<a href="${href}" class="${on ? 'on' : ''}">${icon(ic, 22)}<span>${label}</span>${extra}</a>`;
   $('#tabbar').innerHTML = `
     ${tab('#today', name === '', 'today', 'Today', due ? `<i class="dot-badge">${due > 99 ? '99+' : due}</i>` : '')}
-    ${tab(topicHref, ['topic', 'concept', 'new', 'study', 'exam'].includes(name), 'topic', 'Topics')}
+    ${tab(topicHref, ['topic', 'concept', 'review', 'new', 'study', 'exam'].includes(name), 'topic', 'Topics')}
     <button type="button" class="tab-add" id="tab-add" aria-label="Add knowledge">${icon('plus', 24)}</button>
     ${tab('#settings', name === 'settings', 'settings', 'Settings')}`;
   $('#tab-add').onclick = () => openAdd(name === 'concept' ? { conceptId: id } : {});
@@ -314,6 +324,7 @@ function topicHero(t) {
       ${p.missingConcepts && p.projectedNew ? `<p class="hero-fine">Includes an estimate of about ${p.estimatedMissing} cards for the ${p.missingConcepts} module${p.missingConcepts === 1 ? '' : 's'} you have not started.</p>` : ''}
       <div class="week" role="img" aria-label="Minutes studied in the last 7 days">${week.map((d) => `<div title="${d.min} min"><i style="height:${d.h}%"></i><span>${esc(d.label)}</span></div>`).join('')}</div>
       ${facts.map((f) => `<p class="hero-fine">${f}</p>`).join('')}
+      ${Q.reviewCount(t.id) ? `<p class="hero-fine"><a href="#topic-${t.id}">${Q.reviewCount(t.id)} new cards wait for your check</a></p>` : ''}
     </div>
   </section>`;
 }
@@ -456,7 +467,8 @@ function renderOutlineCheck() {
     const t = await M.createTopicFromOutline({ name: d.name, goal: '', deadline: d.deadline, outline: $('#ol').value });
     await saveSources(t.id, d.files);
     draft = null;
-    toast(`${d.name} created. Open a module and add its material.`);
+    const started = AI.aiReady() && d.files.some((f) => f.bucket !== 'exam' && f.sections?.length) ? await Q.planQueue(t) : 0;
+    toast(started ? `${d.name} created. Cards for the first modules are being written.` : `${d.name} created. Open a module and add its material.`);
     go(`#topic-${t.id}`);
   };
 }
@@ -464,6 +476,105 @@ function renderOutlineCheck() {
 /** The documents stay with the topic, unsorted, until cards are made from them. */
 async function saveSources(topicId, files) {
   if (files.length) await M.addSources(topicId, files);
+}
+
+
+// =====================================================================
+// Card queue: written per module, checked as a list
+// =====================================================================
+const hhmm = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+function queuePanel(t) {
+  const sm = Q.summary(t.id);
+  const active = [...sm.review, ...sm.running, ...sm.paused, ...sm.queued, ...sm.failed, ...sm.nomaterial];
+  const hasMat = Q.hasMaterial(t.id);
+  if (!active.length && !hasMat) return '';
+  const row = (c) => {
+    const g = c.gen, st = g.state;
+    const line = {
+      review: `${g.n || Q.draftsOf(c.id).length} cards ready to check`,
+      running: 'Writing cards…',
+      queued: 'Waiting',
+      paused: g.until ? `Paused, back at ${hhmm(g.until)}` : 'Paused',
+      failed: 'Could not write the cards',
+      nomaterial: 'No material found for this module',
+    }[st];
+    const act = st === 'review' ? `<a class="btn small primary" href="#review-${c.id}">Check</a>`
+      : st === 'queued' || st === 'nomaterial' ? `<button class="btn small ghost" data-q-cancel="${c.id}">Remove</button>`
+      : st === 'failed' || st === 'paused' ? `<button class="btn small" data-q-retry="${c.id}">Try again</button>` : '';
+    const why = (st === 'paused' || st === 'failed') && g.error ? `<span class="q-why">${esc(g.error.slice(0, 160))}</span>` : '';
+    return `<div class="q-row ${st}"><span class="q-state ${st}" aria-hidden="true"></span>
+      <div class="q-main"><span class="q-title">${esc(c.title)}</span><span class="q-line">${esc(line)}</span>${why}</div>${act}</div>`;
+  };
+  const rest = Q.restNote();
+  const counts = [sm.review.length && `${sm.review.length} to check`, sm.running.length && 'writing', sm.queued.length && `${sm.queued.length} waiting`].filter(Boolean).join(' · ');
+  return `<section class="panel queue" aria-label="Cards">
+    <div class="row between wrap gap"><div><h3>Cards</h3><p class="sub">${counts || 'Written module by module, when your plan needs them.'}</p></div>
+      <div class="row gap wrap">
+        ${hasMat ? `<button class="btn small" id="q-more">Write the next modules</button>` : ''}
+        ${sm.paused.length ? `<button class="btn small" id="q-now">Try now</button>` : ''}
+      </div></div>
+    ${rest ? `<p class="q-rest">${esc(rest)}</p>` : ''}
+    ${active.length ? `<div class="q-list">${active.map(row).join('')}</div>` : ''}
+  </section>`;
+}
+
+function bindQueuePanel(t) {
+  $('#q-more') && ($('#q-more').onclick = async (e) => {
+    if (!AI.aiReady()) return toast('Set up an AI key in the settings first.', { type: 'bad' });
+    const n = await Q.planQueue(t, { extra: 3 });
+    toast(n ? `${n} module${n === 1 ? '' : 's'} in the line` : 'Nothing left to write cards for.');
+    if (n) rerender();
+  });
+  $('#q-now') && ($('#q-now').onclick = () => Q.resume({ force: true }));
+  $$('[data-q-cancel]').forEach((b) => (b.onclick = async () => { await Q.cancel(b.dataset.qCancel); rerender(); }));
+  $$('[data-q-retry]').forEach((b) => (b.onclick = async () => { await M.setGen(b.dataset.qRetry, null); await Q.enqueue(b.dataset.qRetry); Q.resume({ force: true }); rerender(); }));
+}
+
+/** The check of one module: all cards in a list, all ticked, text editable in place. */
+function renderReview(id) {
+  const c = get('concepts', id);
+  if (!c) return go('#today');
+  const t = get('topics', c.topicId);
+  const cards = Q.draftsOf(id).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const others = all('concepts').filter((x) => x.topicId === c.topicId && x.id !== id && x.gen?.state === 'review');
+  if (!cards.length) {
+    view().innerHTML = `<header class="page-head"><div><p class="eyebrow">${esc(t.name)}</p><h1>${esc(c.title)}</h1><p class="sub">No cards wait for a check here.</p></div></header>
+      <p><a class="btn" href="#topic-${t.id}">Back to ${esc(t.name)}</a></p>`;
+    return;
+  }
+  view().innerHTML = `
+    <header class="page-head"><div><p class="eyebrow"><a href="#topic-${t.id}">${esc(t.name)}</a> · ${esc(P.pathOf(c).slice(0, -1).join(' › '))}</p><h1>${esc(c.title)}</h1>
+      <p class="sub">${cards.length} cards. Untick what is wrong, change the text right in the row. Only ticked cards are added.</p></div></header>
+    <div class="rv-list">
+      ${cards.map((cd, i) => `<div class="rv-row" data-id="${cd.id}">
+        <label class="rv-pick"><input type="checkbox" checked aria-label="Keep card ${i + 1}"></label>
+        <div class="cand-body"><textarea data-front rows="2" aria-label="Question">${esc(cd.front)}</textarea><textarea data-back rows="${Math.min(8, Math.max(2, cd.back.split('\n').length + 1))}" aria-label="Answer">${esc(cd.back)}</textarea></div></div>`).join('')}
+    </div>
+    <div class="rv-bar">
+      <button class="btn ghost small" id="rv-again">Write again</button>
+      <button class="btn primary" id="rv-save"></button>
+    </div>`;
+  const rows = () => $$('.rv-row');
+  const count = () => { const n = rows().filter((r) => $('input', r).checked).length; const b = $('#rv-save'); b.textContent = n ? `Add ${n} card${n === 1 ? '' : 's'}` : 'Add none'; rows().forEach((r) => r.classList.toggle('off', !$('input', r).checked)); };
+  $$('.rv-row input').forEach((cb) => (cb.onchange = count));
+  const grow = (el) => { el.style.height = 'auto'; el.style.height = `${el.scrollHeight + 2}px`; };
+  $$('.rv-row textarea').forEach((el) => { grow(el); el.addEventListener('input', () => grow(el)); });
+  count();
+  $('#rv-save').onclick = async (e) => {
+    busy(e.target, true, 'Saving…');
+    const n = await M.reviewCards(id, rows().map((r) => ({ id: r.dataset.id, front: $('[data-front]', r).value, back: $('[data-back]', r).value, keep: $('input', r).checked })));
+    toast(`${n} card${n === 1 ? '' : 's'} added to ${c.title}`, { type: 'ok' });
+    Q.planQueue(t).catch(() => {});
+    go(others.length ? `#review-${others[0].id}` : `#topic-${t.id}`);
+  };
+  $('#rv-again').onclick = async () => {
+    if (!(await confirmBox('Throw these cards away and write new ones?', { ok: 'Write again', danger: false }))) return;
+    await M.deleteCards(cards.map((x) => x.id));
+    await M.setGen(id, null);
+    await Q.enqueue(id);
+    go(`#topic-${t.id}`);
+  };
 }
 
 // =====================================================================
@@ -534,11 +645,13 @@ function renderTopic(id) {
       <div class="tp-line"><span class="tp-pct">${pct(p.mastery.value)}</span><span class="tp-text">mastered${examBit}</span></div>
       ${bar(p.mastery.value)}
     </div>
+    ${queuePanel(t)}
     <div class="panel tree">
       ${editTree ? `<div class="row between"><h3>Edit modules</h3><div class="row gap"><button class="btn small" id="add-root">＋ Group</button><button class="btn small primary" id="edit-done">Done</button></div></div>` : ''}
       ${rows || '<p class="sub">Nothing here yet. Open the menu and choose "Edit modules" to add some.</p>'}
     </div>`;
 
+  bindQueuePanel(t);
   $('#study') && ($('#study').onclick = () => go(`#study-${t.id}`));
   $('#more') && ($('#more').onclick = () => startAhead(t.id));
   const menu = $('#topic-menu-list'), mbtn = $('#topic-menu');

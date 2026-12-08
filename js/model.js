@@ -213,6 +213,7 @@ function cardRecord(concept, c, status, origin) {
 
 export async function addDrafts(concept, cards) {
   const rows = cards.map((c) => cardRecord(concept, c, 'draft', 'ai'));
+  await delMany('cards', all('cards').filter((x) => x.conceptId === concept.id && x.status === 'draft').map((x) => x.id)); // a new batch replaces an unchecked one
   await putMany('cards', rows);
   return rows;
 }
@@ -251,6 +252,25 @@ export async function addQuizQuestions(topicId, questions) {
 
 export async function setDepth(conceptId, depth) {
   return put('concepts', { ...get('concepts', conceptId), depth });
+}
+
+/** Queue state of a module's cards (see queue.js). null removes it. */
+export async function setGen(conceptId, gen) {
+  const c = get('concepts', conceptId);
+  if (!c) return null;
+  const next = { ...c };
+  if (gen) next.gen = gen; else delete next.gen;
+  return put('concepts', next);
+}
+
+/** Finish the check of a module: items [{id, front, back, keep}]. Kept cards go live (edited text saved), the rest are deleted. */
+export async function reviewCards(conceptId, items) {
+  const keep = items.filter((i) => i.keep && i.front.trim() && i.back.trim());
+  const drop = items.filter((i) => !keep.includes(i));
+  await putMany('cards', keep.map((i) => ({ ...get('cards', i.id), front: i.front.trim(), back: i.back.trim(), status: 'active', srs: newSrs() })));
+  await deleteCards(drop.map((i) => i.id));
+  await setGen(conceptId, { state: 'done', n: keep.length, at: now() });
+  return keep.length;
 }
 
 export async function acceptCards(ids) {

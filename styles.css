@@ -666,3 +666,38 @@ body.focus #view { max-width: 820px; margin: 0 auto; padding-top: 20px; }
 .newtop-go { margin: 18px 0 8px; }
 .reading { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
 @media (max-width: 760px) { .drops { grid-template-columns: minmax(0, 1fr); } }
+
+/* ---------- card queue and check list ---------- */
+.queue { margin: 0 0 18px; display: flex; flex-direction: column; gap: 10px; }
+.queue h3 { margin: 0; }
+.queue .sub { margin: 2px 0 0; }
+.q-rest { margin: 0; font-size: 13px; color: var(--muted); background: var(--bg2, var(--hl-panel)); border-radius: 10px; padding: 8px 12px; }
+.q-list { display: flex; flex-direction: column; }
+.q-row { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.q-row:first-child { border-top: 0; }
+.q-state { width: 10px; height: 10px; border-radius: 50%; background: var(--line2); }
+.q-state.review { background: var(--accent); }
+.q-state.running { background: var(--accent); animation: qpulse 1.2s ease-in-out infinite; }
+.q-state.paused, .q-state.failed { background: #D9822B; }
+@keyframes qpulse { 50% { opacity: .35; } }
+.q-main { display: flex; flex-direction: column; min-width: 0; }
+.q-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.q-line, .q-why { font-size: 13px; color: var(--muted); }
+.q-why { overflow-wrap: anywhere; }
+
+.rv-list { display: flex; flex-direction: column; gap: 10px; margin-bottom: 96px; }
+.rv-row { display: flex; gap: 12px; align-items: flex-start; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+.rv-row.off { opacity: .5; }
+.rv-pick { display: flex; padding-top: 8px; min-width: 28px; min-height: 28px; }
+.rv-pick input { width: 20px; height: 20px; }
+.rv-row .cand-body { min-width: 0; }
+.rv-row textarea { width: 100%; box-sizing: border-box; }
+.rv-bar { position: sticky; bottom: 0; display: flex; justify-content: space-between; gap: 10px; padding: 12px 0; background: linear-gradient(transparent, var(--bg) 30%); margin-top: -80px; }
+@media (max-width: 760px) {
+  .rv-bar { bottom: calc(70px + env(safe-area-inset-bottom)); padding: 10px 0; }
+  .rv-bar .btn.primary { flex: 1; }
+  .rv-row { padding: 10px; gap: 8px; }
+  .q-row { grid-template-columns: 12px minmax(0, 1fr); }
+  .q-row > .btn { grid-column: 2; justify-self: start; }
+}
+.rv-row textarea { resize: none; overflow: hidden; }
