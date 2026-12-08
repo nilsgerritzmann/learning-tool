@@ -47,6 +47,19 @@ export const OAI_PRESETS = {
   custom: { label: 'Other', base: '', model: '', keyUrl: '' },
 };
 
+// What keys of each service look like, to explain a rejected key
+const KEY_SHAPES = { groq: ['gsk_', 'console.groq.com/keys'], openrouter: ['sk-or-', 'openrouter.ai/settings/keys'], gemini: ['AIza', 'aistudio.google.com/apikey'] };
+function keyHelp(service, key, label) {
+  const [prefix, where] = KEY_SHAPES[service] || [];
+  const k = String(key || '').trim();
+  let hint = '';
+  if (prefix && k && !k.startsWith(prefix)) {
+    const other = Object.entries(KEY_SHAPES).find(([, [p]]) => k.startsWith(p));
+    hint = other ? ` The key you entered looks like a ${other[0] === 'gemini' ? 'Gemini' : other[0] === 'groq' ? 'Groq' : 'OpenRouter'} key.` : ` ${label} keys start with "${prefix}".`;
+  }
+  return `${label} did not accept the key.${hint} Copy it again from ${where || 'the service'} and paste it in Settings.`;
+}
+
 export function aiReady() {
   const s = settings();
   if (s.provider === 'builtin') return !!platform.sample;
@@ -79,8 +92,14 @@ function retryAfter(res, body) {
 }
 
 // Google Gemini (free key from aistudio.google.com)
-async function callGemini({ system, parts, maxTokens, json }, attempt = 0) {
+export const GEMINI_FALLBACK = 'gemini-flash-lite-latest';
+export const BUSY_WAITS = [1500, 4000]; // ms to wait before each retry when the model is overloaded
+
+async function callGemini(args, attempt = 0, model = null) {
+  const { system, parts, maxTokens, json } = args;
   const s = settings();
+  const chosen = s.geminiModel || 'gemini-flash-latest';
+  model = model || chosen;
   const user = parts.map((p) => {
     if (p.type === 'image') {
       const [head, data] = p.dataUrl.split(',');
@@ -92,7 +111,7 @@ async function callGemini({ system, parts, maxTokens, json }, attempt = 0) {
   if (json) generationConfig.responseMimeType = 'application/json';
   let res;
   try {
-    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(s.geminiModel || 'gemini-flash-latest')}:generateContent`, {
+    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-goog-api-key': s.geminiKey },
       body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: user }], generationConfig }),
@@ -101,9 +120,18 @@ async function callGemini({ system, parts, maxTokens, json }, attempt = 0) {
   const body = await res.json().catch(() => ({}));
   if (res.status === 429) {
     const wait = retryAfter(res, body);
-    if (!attempt && wait != null && wait <= 30) { await sleep(wait * 1000 + 500); return callGemini({ system, parts, maxTokens, json }, 1); }
+    if (!attempt && wait != null && wait <= 30) { await sleep(wait * 1000 + 500); return callGemini(args, 1, model); }
+    if (model !== GEMINI_FALLBACK) return callGemini(args, 0, GEMINI_FALLBACK); // the lighter model has its own free limit
     throw new AIError(LIMIT_MSG('Gemini'));
   }
+  if (res.status === 503 || res.status === 500 || res.status === 529) {
+    // overloaded: wait and retry, then switch to the lighter model once
+    if (attempt < BUSY_WAITS.length) { await sleep(BUSY_WAITS[attempt]); return callGemini(args, attempt + 1, model); }
+    if (model !== GEMINI_FALLBACK) return callGemini(args, 0, GEMINI_FALLBACK);
+    throw new AIError('Gemini is overloaded right now. This usually passes within a few minutes. Try again soon.');
+  }
+  if (res.status === 401 || res.status === 403 || (res.status === 400 && /api.?key/i.test(body?.error?.message || ''))) throw new AIError(keyHelp('gemini', s.geminiKey, 'Gemini'));
+  if (res.status === 404) throw new AIError(`Gemini does not know the model "${model}". Use gemini-flash-latest in Settings.`);
   if (!res.ok) throw new AIError(`Gemini error ${res.status}: ${body?.error?.message || res.statusText}`);
   const cand = body.candidates?.[0];
   const text = (cand?.content?.parts || []).filter((p) => p.text && !p.thought).map((p) => p.text).join('');
@@ -140,11 +168,14 @@ async function callOai({ system, parts, maxTokens, json }, attempt = 0) {
     if (!attempt && wait != null && wait <= 30) { await sleep(wait * 1000 + 500); return callOai({ system, parts, maxTokens, json }, 1); }
     throw new AIError(LIMIT_MSG(name));
   }
+  if ((res.status === 503 || res.status === 502 || res.status === 500) && attempt < 2) { await sleep(BUSY_WAITS[attempt] || 4000); return callOai({ system, parts, maxTokens, json }, attempt + 1); }
+  if (res.status === 503 || res.status === 502) throw new AIError(`${name} is overloaded right now. Try again in a few minutes.`);
   if (res.status === 400 && !attempt && (json || hasImages)) {
     // some models refuse JSON mode or images: try once more as plain text
     if (hasImages && /image|vision|multimodal|content/i.test(msg)) throw new AIError(`${name} (${s.oaiModel}) cannot read screenshots. Paste the text instead, or use Gemini for screenshots.`);
     return callOai({ system, parts, maxTokens, json: false }, 1);
   }
+  if (res.status === 401 || res.status === 403) throw new AIError(keyHelp(s.oaiPreset, s.oaiKey, name));
   if (!res.ok) throw new AIError(`${name} error ${res.status}: ${msg}`);
   const text = body.choices?.[0]?.message?.content || '';
   if (!text) throw new AIError(`${name} gave no answer. Try again.`);
