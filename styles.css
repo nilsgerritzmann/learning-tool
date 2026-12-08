@@ -201,7 +201,7 @@ textarea { resize: vertical; line-height: 1.5; }
 .stats b { font-family: var(--display); font-size: 26px; }
 .stats span { color: var(--muted); font-size: 12px; }
 .weak { list-style: none; padding: 0; margin: 0 0 12px; display: flex; flex-direction: column; gap: 8px; }
-.weak li { display: grid; grid-template-columns: minmax(0, 1fr) 90px 40px; gap: 10px; align-items: center; font-size: 14px; }
+.weak li { display: grid; grid-template-columns: minmax(0, 1fr) 44px; gap: 10px; align-items: center; font-size: 14px; }
 .num { font-size: 12px; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
 .bar { display: inline-block; height: 8px; border-radius: 999px; background: var(--empty); overflow: hidden; width: 100%; vertical-align: middle; }
 .bar > span { display: block; height: 100%; border-radius: 999px; }
@@ -448,7 +448,7 @@ body.focus #view { max-width: 820px; margin: 0 auto; padding-top: 20px; }
   .quiz-row { grid-template-columns: minmax(0, 1fr) 56px; gap: 10px; }
   .q-learned { grid-column: 1 / -1; grid-row: 2; }
   .q-actions { grid-column: 1 / -1; }
-  .weak li { grid-template-columns: minmax(0, 1fr) 70px 36px; }
+  .weak li { grid-template-columns: minmax(0, 1fr) 40px; }
   .modal-card { padding: 18px; }
   #modal { padding: 12px; }
   #toasts { bottom: auto; top: calc(12px + env(safe-area-inset-top)); }
@@ -645,3 +645,8 @@ body.focus #view { max-width: 820px; margin: 0 auto; padding-top: 20px; }
 .set-line > div:first-child { flex: 1 1 200px; min-width: 0; }
 .set-line > .segmented, .set-line > .num { flex: none; align-self: flex-start; }
 @media (max-width: 640px) { .set-line > .segmented { align-self: flex-start; } }
+.weakp { margin-top: 20px; }
+.weakp .weak { margin: 12px 0 0; }
+.weak li a { overflow: hidden; text-overflow: ellipsis; }
+.weak .num { text-align: right; color: var(--muted); }
+.hero-fine a { color: inherit; text-decoration: underline; }

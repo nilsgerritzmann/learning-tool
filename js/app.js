@@ -209,25 +209,13 @@ const name0 = () => (location.hash.startsWith('#concept-') ? { conceptId: decode
 function renderDashboard() {
   const topics = all('topics').sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   if (!topics.length) return renderWelcome();
-  const reviews = all('reviews');
-  const weekAgo = Date.now() - 7 * 86400000;
-  const recent = reviews.filter((r) => new Date(r.at).getTime() >= weekAgo);
-  const oldOnes = recent.filter((r) => !r.wasNew);
-  const retention = oldOnes.length ? oldOnes.filter((r) => r.grade !== Rating.Again).length / oldOnes.length : null;
-  const minutes = Math.round(recent.reduce((a, r) => a + (r.durationMs || 0), 0) / 60000);
-
   view().innerHTML = `
     ${helperBanner()}
     <header class="page-head">
       <div><p class="eyebrow">${new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}</p><h1>Today</h1></div>
     </header>
     ${topics.map(topicHero).join('')}
-    <section class="grid2">
-      <div class="panel"><h3>Last 7 days</h3>
-        <div class="stats"><div><b>${recent.length}</b><span>answers</span></div><div><b>${minutes}</b><span>minutes</span></div><div><b>${retention == null ? '–' : pct(retention)}</b><span>recall on reviews</span></div></div>
-      </div>
-      <div class="panel"><h3>Weakest modules</h3>${weakList(topics)}</div>
-    </section>`;
+    ${weakPanel(topics)}`;
   $$('[data-study]').forEach((b) => (b.onclick = () => go(`#study-${b.dataset.study}`)));
   $$('[data-drill]').forEach((b) => (b.onclick = () => startDrill(b.dataset.drill.split(','))));
   $$('[data-ahead]').forEach((b) => (b.onclick = () => startAhead(b.dataset.ahead)));
@@ -288,6 +276,15 @@ function topicHero(t) {
   else if (!p.projectedNew) readiness = `Every card is introduced. Keep up with the reviews until the exam.`;
   else readiness = `${p.mastery.mastered} of ${p.mastery.leaves} modules mastered. At ${p.newPerDay} new card${p.newPerDay === 1 ? '' : 's'} a day you are through ${finish ? `on <b>${fmtDate(finish)}</b>` : 'in time'}.`;
   const week = weekMinutes(t.id);
+  const recent = all('reviews').filter((r) => r.topicId === t.id && new Date(r.at).getTime() >= Date.now() - 7 * 86400000);
+  const oldOnes = recent.filter((r) => !r.wasNew);
+  const recall = oldOnes.length ? oldOnes.filter((r) => r.grade !== Rating.Again).length / oldOnes.length : null;
+  const mins = Math.round(recent.reduce((a, r) => a + (r.durationMs || 0), 0) / 60000);
+  const lastMock = (t.mocks || []).slice(-1)[0];
+  const facts = [
+    recent.length ? `Last 7 days: ${recent.length} answers · ${mins} min${recall == null ? '' : ` · ${pct(recall)} recalled`}` : '',
+    lastMock ? `<a href="#exam-${t.id}">Last mock exam ${pct(lastMock.right / lastMock.n)}</a> · pass mark 70%` : '',
+  ].filter(Boolean);
   const parts = [p.dueToday && `${p.dueToday} review${p.dueToday === 1 ? '' : 's'}`, p.newToday && `${p.newToday} new`, p.scenariosToday && `${p.scenariosToday} scenario question${p.scenariosToday === 1 ? '' : 's'}`].filter(Boolean);
   let main;
   if (dueNow) {
@@ -315,43 +312,20 @@ function topicHero(t) {
       <p>${readiness}</p>
       ${p.missingConcepts && p.projectedNew ? `<p class="hero-fine">Includes an estimate of about ${p.estimatedMissing} cards for the ${p.missingConcepts} module${p.missingConcepts === 1 ? '' : 's'} you have not started.</p>` : ''}
       <div class="week" role="img" aria-label="Minutes studied in the last 7 days">${week.map((d) => `<div title="${d.min} min"><i style="height:${d.h}%"></i><span>${esc(d.label)}</span></div>`).join('')}</div>
+      ${facts.map((f) => `<p class="hero-fine">${f}</p>`).join('')}
     </div>
-  </section>
-  ${skillMap(t)}`;
-}
-
-/** Skill map: one row per learning path, one square per module. */
-function skillMap(t) {
-  const tops = P.childrenOf(t.id, null);
-  if (!tops.length) return '';
-  const rows = tops.map((top) => {
-    const ls = P.descendantLeaves(top);
-    const v = ls.reduce((a, l) => a + P.conceptMastery(l.id).value, 0) / (ls.length || 1);
-    const started = ls.filter(isStarted).length;
-    return `<a class="path-row" href="#topic-${t.id}">
-      <span class="path-name">${esc(top.title)}</span>
-      <span class="squares">${ls.map((l) => { const m = P.conceptMastery(l.id); return `<i title="${esc(l.title)} · ${m.empty ? 'not started' : pct(m.value)}" style="background:${masteryColor(m.value, m.empty)}"></i>`; }).join('')}</span>
-      <span class="sub nowrap">${started ? `${started} of ${ls.length} started` : 'not started'}</span>
-      <span class="num">${pct(v)}</span></a>`;
-  }).join('');
-  return `
-  <section class="panel skillmap">
-    <div class="row between wrap"><h2 class="h2">Skill map</h2>${legend()}</div>
-    <div class="paths">${rows}</div>
   </section>`;
 }
 
-function legend() {
-  return `<p class="legend"><span><i style="background:var(--empty)"></i>not started</span><span><i style="background:var(--m1)"></i>learning</span><span><i style="background:var(--m2)"></i>getting there</span><span><i style="background:var(--m3)"></i>mastered</span></p>`;
-}
-
-function weakList(topics) {
+function weakPanel(topics) {
   const rows = topics.flatMap((t) => P.weakestConcepts(t.id, 6));
-  if (!rows.length) return `<p class="sub">Shows up once you have reviewed some cards.</p>`;
+  if (!rows.length) return '';
   rows.sort((a, b) => a.m.value - b.m.value);
   const top = rows.slice(0, 5);
-  return `<ul class="weak">${top.map(({ c, m }) => `<li><a href="#concept-${c.id}">${esc(c.title)}</a>${bar(m.value)}<span class="num">${pct(m.value)}</span></li>`).join('')}</ul>
-    <button class="btn" data-drill="${top.map((x) => x.c.id).join(',')}">Drill these ${top.length}</button>`;
+  return `<section class="panel weakp">
+    <div class="row between wrap"><h3>Worth another look</h3><button class="btn small" data-drill="${top.map((x) => x.c.id).join(',')}">Drill these ${top.length}</button></div>
+    <ul class="weak">${top.map(({ c, m }) => `<li><a href="#concept-${c.id}">${esc(c.title)}</a><span class="num">${pct(m.value)}</span></li>`).join('')}</ul>
+  </section>`;
 }
 
 function renderWelcome() {
