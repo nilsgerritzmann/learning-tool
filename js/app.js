@@ -1322,7 +1322,7 @@ function renderSettings() {
   $('#wipe').onclick = async () => { if (await confirmBox('Delete all topics, material, cards and history? Export a backup first if you might need it.')) { await store.wipe(); go('#today'); } };
 }
 
-function renderSyncPanel() {
+function renderSyncPanel(mode = 'signin') {
   const el = $('#sync-panel');
   if (!el) return;
   const cfg = syncConfig();
@@ -1338,26 +1338,26 @@ function renderSyncPanel() {
     return;
   }
   if (!sync.signedIn) {
-    el.innerHTML = `<h3>Sync between devices</h3>
-      <p class="sub">Sign in with the same account on your iPhone and your computer. Cards already on this device are uploaded the first time you sign in.</p>
+    const create = mode === 'signup';
+    el.innerHTML = `<h3>${create ? 'Create your sync account' : 'Sync between devices'}</h3>
+      <p class="sub">${create ? 'Pick an email and a password (at least 6 characters). Use the same account on your iPhone and your computer.' : 'Sign in with the same account on your iPhone and your computer. Cards already on this device are uploaded the first time you sign in.'}</p>
       ${sync.error ? `<div class="banner warn">${esc(sync.error)}</div>` : ''}
       <form id="auth-form" class="form">
         <div class="grid2">
           <label>Email <input name="email" type="email" autocomplete="username" required></label>
-          <label>Password <input name="password" type="password" autocomplete="current-password" minlength="6" required></label>
+          <label>Password <input name="password" type="password" autocomplete="${create ? 'new-password' : 'current-password'}" minlength="6" required></label>
         </div>
-        <div class="row gap end"><button type="button" class="btn" id="signup">Create account</button><button class="btn primary">Sign in</button></div>
+        <div class="row gap end"><button type="button" class="btn ghost" id="auth-switch">${create ? 'I already have an account' : 'New here? Create an account'}</button><button class="btn primary">${create ? 'Create account' : 'Sign in'}</button></div>
       </form>`;
     const f = $('#auth-form');
-    const run = async (fn, btn) => {
-      if (!f.reportValidity()) return;
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const btn = f.querySelector('.primary');
       busy(btn, true, 'One moment…');
-      try { await fn(f.email.value.trim(), f.password.value); toast('Signed in. Syncing…', { type: 'ok' }); renderSyncPanel(); }
-      catch (err) { toast(err.message, { type: 'error', ms: 8000 }); }
-      busy(btn, false);
+      try { await (create ? signUp : signIn)(f.email.value.trim(), f.password.value); toast('Signed in. Syncing…', { type: 'ok' }); renderSyncPanel(); }
+      catch (err) { toast(err.message, { type: 'error', ms: 8000 }); busy(btn, false); }
     };
-    f.onsubmit = (e) => { e.preventDefault(); run(signIn, e.submitter || f.querySelector('.primary')); };
-    $('#signup').onclick = (e) => run(signUp, e.target);
+    $('#auth-switch').onclick = () => renderSyncPanel(create ? 'signin' : 'signup');
     return;
   }
   el.innerHTML = `<h3>Sync between devices</h3>

@@ -1,5 +1,5 @@
 // Offline app shell. The version changes with every build, so a new deploy replaces the old cache.
-const CACHE = 'lt-2694632abe55';
+const CACHE = 'lt-72acc6b47ad1';
 const SHELL = ['./', "favicon.png", "icons/apple-touch-icon.png", "icons/icon-192.png", "icons/icon-512.png", "icons/maskable-512.png", "index.html", "js/ai.js", "js/app.js", "js/config.js", "js/data/pl300.js", "js/model.js", "js/plan.js", "js/platform.js", "js/srs.js", "js/store.js", "js/sync.js", "js/ui.js", "manifest.webmanifest", "styles.css", "vendor/marked.esm.js", "vendor/purify.es.mjs", "vendor/supabase.js", "vendor/ts-fsrs.mjs"];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {
