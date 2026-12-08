@@ -20,6 +20,7 @@ async function boot() {
   view().innerHTML = '<div class="loading"><span class="spin"></span> Loading your topics…</div>';
   await initPlatform();
   await store.init();
+  applyTheme(settings().theme);
   store.onStatus(renderStatus);
   if (isWeb()) {
     platform.webFetch = () => !!AI.pageReader();
@@ -1340,118 +1341,207 @@ function examKeys(e) {
 // =====================================================================
 // Settings
 // =====================================================================
+const THEMES = [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']];
+const LEARN = {
+  relaxed: { label: 'Relaxed', r: 0.85, m: 0.85, hint: 'Fewer reviews. You forget a little more between them.' },
+  normal: { label: 'Normal', r: 0.9, m: 0.9, hint: 'A solid balance. You should remember about 9 of 10 cards when they come up.' },
+  intensive: { label: 'Intensive', r: 0.95, m: 0.95, hint: 'More reviews. Best for the last weeks before the exam.' },
+};
+const MODE_HINT = {
+  free: 'Free tiers of Gemini, Groq and others. They are tried from top to bottom, and the app moves on when a limit is reached or a service is busy.',
+  claude: 'Pay per use at Anthropic. Best quality and no daily limits.',
+  ollama: 'A model that runs on this computer. Needs the local helper.',
+  builtin: 'Claude on your own Claude account. No key needed.',
+  none: 'Nothing is written by AI. You can still add cards by hand.',
+};
+
+function applyTheme(t) {
+  const theme = t === 'light' || t === 'dark' ? t : 'auto';
+  if (theme === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = theme;
+  try { localStorage.setItem('lt-theme', theme); } catch { /* private mode */ }
+  const dark = theme === 'dark' || (theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#0E1014' : '#1D3BD1');
+}
+
 function renderSettings() {
   const s = settings();
+  const near = (a, b) => Math.abs(a - b) < 0.001;
+  // everything you can change lives in st; every change is saved a moment later
+  const st = {
+    provider: s.provider, theme: s.theme, chain: s.chain.map((e) => ({ ...e })),
+    claudeKey: s.claudeKey, claudeModel: s.claudeModel, ollamaModel: s.ollamaModel,
+    dailyMaxMinutes: s.dailyMaxMinutes, targetRetention: s.targetRetention, masteryThreshold: s.masteryThreshold,
+  };
+  const modes = isArtifact() ? [['builtin', 'Claude account'], ['none', 'Off']] : [['free', 'Free AIs'], ['claude', 'Paid API'], ...(isWeb() ? [] : [['ollama', 'Local model']]), ['none', 'Off']];
+  if (!modes.some(([v]) => v === st.provider)) st.provider = 'none';
+  const ui = { details: new Set(), suggest: !st.chain.length && st.provider === 'free', testing: false, note: '' };
+  const clamp = (v, lo, hi, d) => (Number.isFinite(Number(v)) ? Math.min(hi, Math.max(lo, Number(v))) : d);
+  const payload = () => ({
+    provider: st.provider, theme: st.theme,
+    chain: st.chain.map((e) => ({ ...e, key: String(e.key || '').trim(), base: String(e.base || '').trim(), model: String(e.model || '').trim() })),
+    claudeKey: String(st.claudeKey || '').trim(), claudeModel: String(st.claudeModel || '').trim() || s.claudeModel, ollamaModel: String(st.ollamaModel || '').trim() || s.ollamaModel,
+    dailyMaxMinutes: clamp(st.dailyMaxMinutes, 5, 600, 60), targetRetention: clamp(st.targetRetention, 0.7, 0.97, 0.9), masteryThreshold: clamp(st.masteryThreshold, 0.5, 0.99, 0.9),
+    geminiKey: '', oaiKey: '', // the list of free AIs replaces the two single keys of older versions
+  });
+  let timer = null, flashTimer = null;
+  const saveNow = async () => {
+    clearTimeout(timer); timer = null;
+    await saveSettings(payload());
+    renderNav('settings');
+    const el = $('#set-saved'); if (el) { el.textContent = 'Saved'; clearTimeout(flashTimer); flashTimer = setTimeout(() => { const e2 = $('#set-saved'); if (e2) e2.textContent = ''; }, 1600); }
+  };
+  const save = () => { clearTimeout(timer); timer = setTimeout(saveNow, 350); };
+
   view().innerHTML = `
     ${helperBanner()}
-    <header class="page-head"><h1>Settings</h1></header>
-    <form class="panel form" id="sf">
-      <h3>AI provider</h3>
-      <div class="seg">
-        ${isArtifact() ? `<label><input type="radio" name="provider" value="builtin" ${s.provider === 'builtin' ? 'checked' : ''} ${platform.sample ? '' : 'disabled'}> Claude (your account)</label>` : `
-        <label><input type="radio" name="provider" value="free" ${s.provider === 'free' ? 'checked' : ''}> Free AIs (Gemini, Groq, …)</label>
-        <label><input type="radio" name="provider" value="claude" ${s.provider === 'claude' ? 'checked' : ''}> Claude API (paid)</label>
-        ${isWeb() ? '' : `<label><input type="radio" name="provider" value="ollama" ${s.provider === 'ollama' ? 'checked' : ''}> Local model (Ollama)</label>`}`}
-        <label><input type="radio" name="provider" value="none" ${s.provider === 'none' ? 'checked' : ''}> No AI</label>
-      </div>
-      <div class="prov prov-builtin"><p class="sub">Notes and cards are written by Claude on your own Claude account. No API key needed. Claude asks once for permission the first time.</p></div>
-      ${isArtifact() ? '' : `<div class="prov prov-claude">
-        <label>API key <input name="claudeKey" type="password" value="${esc(s.claudeKey)}" placeholder="sk-ant-…" autocomplete="off"><span class="hint">Stored only on this device. Never synced and never included in backups. Get one at console.anthropic.com${isWeb() ? ' and enter it once on each device' : ''}.</span></label>
-        <label>Model <input name="claudeModel" value="${esc(s.claudeModel)}"><span class="hint">e.g. claude-sonnet-5-5 (good balance) or claude-haiku-5-5 (cheaper, faster)</span></label>
-      </div>
-      <div class="prov prov-free">
-        <p class="sub">Add one or more free AIs. They are tried from top to bottom, and the app moves on to the next one when a free limit is used up or a service is busy. Keys stay on this device. They are never synced and never in backups.</p>
-        <div id="chain"></div>
-        <div class="row gap wrap top-gap"><select id="chain-add"></select><button type="button" class="btn small" id="chain-add-btn">Add AI</button></div>
-      </div>
-      <div class="prov prov-ollama">
-        <label>Model <input name="ollamaModel" value="${esc(s.ollamaModel)}"><span class="hint">Any model you pulled with Ollama, e.g. llama3.1. For screenshots use a vision model such as llava. Needs the local helper.</span></label>
-      </div>`}
-      <div class="row gap"><button type="button" class="btn" id="test">Test connection</button><span class="sub" id="test-out"></span></div>
-
-      <h3>Study</h3>
-      <div class="grid3">
-        <label>Daily limit (minutes) <input name="dailyMaxMinutes" type="number" min="5" max="600" value="${s.dailyMaxMinutes}"><span class="hint">The plan warns above this.</span></label>
-        <label>Target recall <input name="targetRetention" type="number" min="0.7" max="0.97" step="0.01" value="${s.targetRetention}"><span class="hint">0.90 means you should remember 90% when a card is due.</span></label>
-        <label>Mastery threshold <input name="masteryThreshold" type="number" min="0.5" max="0.99" step="0.01" value="${s.masteryThreshold}"><span class="hint">A concept counts as mastered when you would still recall its cards with this chance one week from now, without reviewing.</span></label>
-      </div>
-      <div class="row end"><button class="btn primary">Save settings</button></div>
-    </form>
-    ${isWeb() ? `<section class="panel form" id="sync-panel"></section>` : ''}
-    <section class="panel">
-      <h3>Your data</h3>
-      <p class="sub">${store.status.mode === 'cloud' ? 'Your data is stored privately in your Claude account, inside this app. Only you can see it. A backup file is still a good idea now and then.' : (isWeb() ? 'Everything is stored on this device and, when you are signed in, synced to your own database. Export a backup now and then.' : 'Everything is stored in this browser on this computer. Export a backup now and then.')}</p>
-      <div class="row gap wrap"><button class="btn" id="export">Export backup (JSON)</button><label class="btn">Import backup<input type="file" id="import" accept="application/json" hidden></label><button class="btn danger ghost" id="wipe">Delete all data</button></div>
-    </section>`;
-  const form = $('#sf');
-  const syncProv = () => { const v = form.provider.value; $$('.prov').forEach((el) => (el.hidden = !el.classList.contains(`prov-${v}`))); };
-  // ---- the chain of free AIs ----
-  const chain = s.chain.map((e) => ({ ...e }));
-  const chainEl = $('#chain');
-  const addEl = $('#chain-add');
-  const drawChain = () => {
-    if (!chainEl) return;
-    chainEl.innerHTML = chain.length ? chain.map((e, i) => {
-      const p = AI.presetOf(e);
-      return `<div class="chain-row" data-i="${i}">
-        <div class="row gap wrap">
-          <b class="chain-name">${i + 1}. ${esc(p.label)}</b>
-          <label class="inline"><input type="checkbox" data-f="on" ${e.on !== false ? 'checked' : ''}> on</label>
-          <span class="grow"></span>
-          <button type="button" class="btn small ghost" data-act="up" ${i === 0 ? 'disabled' : ''} title="Try earlier">↑</button>
-          <button type="button" class="btn small ghost" data-act="down" ${i === chain.length - 1 ? 'disabled' : ''} title="Try later">↓</button>
-          <button type="button" class="btn small ghost danger" data-act="del" title="Remove">Remove</button>
+    <header class="page-head"><h1>Settings</h1><span class="sub saved" id="set-saved" aria-live="polite"></span></header>
+    <div class="settings" id="settings-root">
+      <section class="set-sec">
+        <div class="set-head"><h2>AI</h2><p>Writes your cards and questions. Keys stay on this device. They are never synced and never in backups.</p></div>
+        <div class="set-body" id="ai-body"></div>
+      </section>
+      <section class="set-sec">
+        <div class="set-head"><h2>Learning</h2><p>How much you study and how sure you want to be.</p></div>
+        <div class="set-body" id="learn-body"></div>
+      </section>
+      <section class="set-sec">
+        <div class="set-head"><h2>Appearance</h2></div>
+        <div class="set-body" id="theme-body"></div>
+      </section>
+      ${isWeb() ? `<section class="set-sec"><div class="set-head"><h2>Sync</h2><p>Keep your cards the same on phone and computer.</p></div><div class="set-body pad" id="sync-panel"></div></section>` : ''}
+      <section class="set-sec">
+        <div class="set-head"><h2>Your data</h2><p>${store.status.mode === 'cloud' ? 'Stored privately in your Claude account, inside this app.' : (isWeb() ? 'Stored on this device and, when you are signed in, synced to your own database.' : 'Stored in this browser on this computer.')}</p></div>
+        <div class="set-body">
+          <div class="set-row set-line"><div><b>Backup</b><p class="sub">Export now and then. Keys are not included.</p></div><div class="row gap wrap"><button class="btn small" id="export">Export</button><label class="btn small">Import<input type="file" id="import" accept="application/json" hidden></label></div></div>
+          <div class="set-row set-line danger-row"><div><b>Delete all data</b><p class="sub">Topics, material, cards and history. Export a backup first.</p></div><button class="btn small danger ghost" id="wipe">Delete…</button></div>
         </div>
-        <label>API key <input type="password" data-f="key" value="${esc(e.key)}" autocomplete="off" placeholder="${p.kind === 'gemini' ? 'AIza…' : ''}"></label>
+      </section>
+    </div>`;
+
+  // ---- AI ----
+  const statusOf = (e) => {
+    const h = AI.health.get(e.id);
+    if (!e.key) return { c: 'idle', t: 'Needs a key', m: '' };
+    if (!h) return { c: 'idle', t: 'Not tested', m: '' };
+    return ({ ok: { c: 'ok', t: 'Works' }, limit: { c: 'warn', t: 'Limit reached' }, busy: { c: 'warn', t: 'Busy right now' }, auth: { c: 'bad', t: 'Key rejected' }, error: { c: 'bad', t: 'Problem' } }[h.state] || { c: 'idle', t: '' });
+  };
+  const aiRow = (e, i) => {
+    const p = AI.presetOf(e), stt = statusOf(e), h = AI.health.get(e.id), open = ui.details.has(e.id);
+    return `<div class="ai-row" data-id="${esc(e.id)}">
+      <div class="ai-main">
+        <span class="dot ${stt.c}" aria-hidden="true"></span>
+        <div class="ai-name"><b>${esc(p.label)}</b><span class="sub ai-status">${esc(stt.t)}</span></div>
+        <input class="ai-key" type="password" data-f="key" value="${esc(e.key)}" autocomplete="off" placeholder="Paste your key" aria-label="${esc(p.label)} key">
+        <label class="switch" title="Switch on or off"><input type="checkbox" data-f="on" ${e.on !== false ? 'checked' : ''} aria-label="${esc(p.label)} on"></label>
+        <button type="button" class="icon-btn" data-act="up" ${i === 0 ? 'disabled' : ''} aria-label="Try earlier" title="Try earlier">↑</button>
+        <button type="button" class="icon-btn" data-act="down" ${i === st.chain.length - 1 ? 'disabled' : ''} aria-label="Try later" title="Try later">↓</button>
+        <button type="button" class="icon-btn" data-act="details" aria-expanded="${open}" aria-label="Details" title="Details">⋯</button>
+      </div>
+      ${stt.c === 'warn' || stt.c === 'bad' ? `<p class="ai-msg ${stt.c}">${esc(h?.msg || '')}</p>` : ''}
+      ${open ? `<div class="ai-details">
         <div class="grid2">
           ${p.kind === 'gemini' ? '' : `<label>Address <input data-f="base" value="${esc(e.base)}" placeholder="https://…/v1"></label>`}
           <label>Model <input data-f="model" value="${esc(e.model)}"></label>
         </div>
-        <span class="hint">${p.keyUrl ? `Free key at <a href="${p.keyUrl}" target="_blank" rel="noopener">${esc(new URL(p.keyUrl).host)}</a>. ` : ''}${esc(p.note || '')}</span>
-      </div>`;
-    }).join('') : '<p class="sub">No free AI yet. Add Gemini first, it also reads screenshots and links.</p>';
+        <div class="row gap mobile-only"><button type="button" class="btn small ghost" data-act="up" ${i === 0 ? 'disabled' : ''}>↑ Try earlier</button><button type="button" class="btn small ghost" data-act="down" ${i === st.chain.length - 1 ? 'disabled' : ''}>↓ Try later</button></div>
+        <div class="row between wrap gap"><span class="sub">${p.keyUrl ? `<a href="${p.keyUrl}" target="_blank" rel="noopener">Get a free key ↗</a> · ` : ''}${esc(p.note || '')}</span><button type="button" class="btn small ghost danger" data-act="del">Remove</button></div>
+      </div>` : ''}
+    </div>`;
   };
-  if (addEl) addEl.innerHTML = Object.entries(AI.PRESETS).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('');
-  $('#chain-add-btn')?.addEventListener('click', () => {
-    const k = addEl.value, p = AI.PRESETS[k];
-    chain.push({ id: `e${Math.random().toString(36).slice(2, 8)}`, preset: k, key: '', base: p.base, model: p.model, on: true });
-    drawChain();
-  });
-  chainEl?.addEventListener('input', (e) => {
-    const f = e.target.dataset?.f; const row = e.target.closest('.chain-row'); if (!f || !row) return;
-    const item = chain[Number(row.dataset.i)];
-    item[f] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
-  });
-  chainEl?.addEventListener('click', (e) => {
-    const act = e.target.dataset?.act; const row = e.target.closest('.chain-row'); if (!act || !row) return;
-    const i = Number(row.dataset.i);
-    if (act === 'del') chain.splice(i, 1);
-    else { const j = act === 'up' ? i - 1 : i + 1; if (j >= 0 && j < chain.length) [chain[i], chain[j]] = [chain[j], chain[i]]; }
-    drawChain();
-  });
-  form.addEventListener('change', syncProv);
-  syncProv(); drawChain();
-  const collect = () => {
-    const f = Object.fromEntries(new FormData(form));
-    const out = { ...f, dailyMaxMinutes: Number(f.dailyMaxMinutes), targetRetention: Number(f.targetRetention), masteryThreshold: Number(f.masteryThreshold) };
-    if ('claudeKey' in f) out.claudeKey = (f.claudeKey || '').trim();
-    out.chain = chain.map((e) => ({ ...e, key: String(e.key || '').trim(), base: String(e.base || '').trim(), model: String(e.model || '').trim() }));
-    out.geminiKey = ''; out.oaiKey = ''; // the chain replaces the two single keys of older versions
-    return out;
+  const suggestHtml = () => `<div class="ai-suggest">
+    ${Object.entries(AI.PRESETS).map(([k, p]) => `<div class="sg">
+      <div class="sg-text"><b>${esc(p.label)}</b>${k === 'gemini' ? ' <span class="chip blue">Start here</span>' : ''}${st.chain.some((e) => e.preset === k) ? ' <span class="chip">Added</span>' : ''}<p class="sub">${esc(p.blurb)}</p></div>
+      <div class="sg-actions">${p.keyUrl ? `<a class="btn small ghost" href="${p.keyUrl}" target="_blank" rel="noopener">Get free key ↗</a>` : ''}<button type="button" class="btn small ${st.chain.some((e) => e.preset === k) ? '' : 'primary'}" data-add="${k}">${st.chain.some((e) => e.preset === k) ? 'Add another' : 'Add'}</button></div>
+    </div>`).join('')}
+  </div>`;
+  const drawAI = () => {
+    const body = $('#ai-body'); if (!body) return;
+    const modeBar = `<div class="set-row"><div class="segmented" role="radiogroup" aria-label="Where the AI comes from">${modes.map(([v, l]) => `<button type="button" role="radio" aria-checked="${st.provider === v}" data-mode="${v}" class="${st.provider === v ? 'on' : ''}">${l}</button>`).join('')}</div><p class="sub mode-hint">${MODE_HINT[st.provider] || ''}</p></div>`;
+    let inner = '';
+    if (st.provider === 'free') {
+      inner = (st.chain.map(aiRow).join('') || `<div class="set-row"><p class="sub">No AI yet. Add Gemini first. It also reads screenshots and links.</p></div>`)
+        + `<div class="set-row ai-foot"><button type="button" class="btn small" id="ai-add" aria-expanded="${ui.suggest}">${ui.suggest ? 'Close' : '＋ Add AI'}</button>
+            <button type="button" class="btn small ghost" id="test" ${ui.testing || !st.chain.length ? 'disabled' : ''}>${ui.testing ? 'Testing…' : 'Test all'}</button><span class="sub" id="test-out">${esc(ui.note)}</span></div>`
+        + (ui.suggest ? `<div class="set-row">${suggestHtml()}</div>` : '');
+    } else if (st.provider === 'claude') {
+      inner = `<div class="set-row form">
+          <label>API key <input type="password" data-k="claudeKey" value="${esc(st.claudeKey)}" placeholder="sk-ant-…" autocomplete="off"><span class="hint"><a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">Create a key ↗</a>${isWeb() ? ' Enter it once on each device.' : ''}</span></label>
+          <label>Model <input data-k="claudeModel" value="${esc(st.claudeModel)}"><span class="hint">claude-sonnet-5-5 is a good balance. claude-haiku-5-5 is cheaper and faster.</span></label>
+        </div>
+        <div class="set-row ai-foot"><button type="button" class="btn small ghost" id="test" ${ui.testing ? 'disabled' : ''}>${ui.testing ? 'Testing…' : 'Test connection'}</button><span class="sub" id="test-out">${esc(ui.note)}</span></div>`;
+    } else if (st.provider === 'ollama') {
+      inner = `<div class="set-row form"><label>Model <input data-k="ollamaModel" value="${esc(st.ollamaModel)}"><span class="hint">Any model you pulled with Ollama, for example llama3.1. For screenshots use a vision model such as llava.</span></label></div>
+        <div class="set-row ai-foot"><button type="button" class="btn small ghost" id="test" ${ui.testing ? 'disabled' : ''}>${ui.testing ? 'Testing…' : 'Test connection'}</button><span class="sub" id="test-out">${esc(ui.note)}</span></div>`;
+    } else if (st.provider === 'builtin') {
+      inner = `<div class="set-row ai-foot"><button type="button" class="btn small ghost" id="test" ${ui.testing ? 'disabled' : ''}>${ui.testing ? 'Testing…' : 'Test connection'}</button><span class="sub" id="test-out">${esc(ui.note)}</span></div>`;
+    }
+    body.innerHTML = modeBar + inner;
   };
-  form.onsubmit = async (e) => { e.preventDefault(); await saveSettings(collect()); toast('Settings saved', { type: 'ok' }); renderNav('settings'); };
-  $('#test').onclick = async (e) => {
-    await saveSettings(collect()); renderNav('settings');
-    busy(e.target, true, 'Testing…');
-    try {
-      if (form.provider.value === 'free') {
-        AI.forgetRests();
-        const rows = await AI.testChain();
-        $('#test-out').innerHTML = rows.length ? rows.map((r) => `<div><b>${esc(r.label)}</b> ${r.ok ? 'works.' : esc(r.error)}</div>`).join('') : 'Add a free AI and its key first.';
-      } else { const out = await AI.testConnection(); $('#test-out').textContent = `Works. Answer: "${out.slice(0, 40)}"`; }
-    } catch (err) { $('#test-out').textContent = err.message; }
-    busy(e.target, false);
+
+  // ---- Learning and appearance ----
+  const drawLearn = () => {
+    const cur = Object.entries(LEARN).find(([, v]) => near(v.r, st.targetRetention) && near(v.m, st.masteryThreshold))?.[0] || 'custom';
+    $('#learn-body').innerHTML = `
+      <div class="set-row set-line"><div><b>Daily time</b><p class="sub">The plan warns you above this.</p></div><div class="num"><input type="number" data-k="dailyMaxMinutes" min="5" max="600" value="${esc(st.dailyMaxMinutes)}" aria-label="Daily time in minutes"><span class="sub">minutes</span></div></div>
+      <div class="set-row"><div class="set-line"><div><b>Memory goal</b><p class="sub">${cur === 'custom' ? 'Your own values, set below.' : LEARN[cur].hint}</p></div>
+        <div class="segmented" role="radiogroup" aria-label="Memory goal">${Object.entries(LEARN).map(([k, v]) => `<button type="button" role="radio" aria-checked="${cur === k}" data-learn="${k}" class="${cur === k ? 'on' : ''}">${v.label}</button>`).join('')}${cur === 'custom' ? '<button type="button" role="radio" aria-checked="true" class="on" disabled>Custom</button>' : ''}</div></div>
+        <details class="fine"><summary>Fine-tune</summary>
+          <div class="grid2 form">
+            <label>Target recall <input name="targetRetention" data-k="targetRetention" type="number" min="0.7" max="0.97" step="0.01" value="${esc(st.targetRetention)}"><span class="hint">0.90 means you should remember 90% when a card is due.</span></label>
+            <label>Mastery threshold <input name="masteryThreshold" data-k="masteryThreshold" type="number" min="0.5" max="0.99" step="0.01" value="${esc(st.masteryThreshold)}"><span class="hint">A concept counts as mastered when you would still recall its cards with this chance one week from now.</span></label>
+          </div></details></div>`;
   };
+  const drawTheme = () => {
+    $('#theme-body').innerHTML = `<div class="set-row set-line"><div><b>Theme</b><p class="sub">Auto follows your device.</p></div><div class="segmented" role="radiogroup" aria-label="Theme">${THEMES.map(([v, l]) => `<button type="button" role="radio" aria-checked="${st.theme === v}" data-theme-set="${v}" class="${st.theme === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
+  };
+  drawAI(); drawLearn(); drawTheme();
+
+  // ---- events ----
+  const root = $('#settings-root');
+  const rowOf = (el) => { const r = el.closest('.ai-row'); return r ? st.chain.find((e) => e.id === r.dataset.id) : null; };
+  root.addEventListener('input', (e) => {
+    const t = e.target;
+    const item = t.dataset.f ? rowOf(t) : null;
+    if (item) { item[t.dataset.f] = t.type === 'checkbox' ? t.checked : t.value; if (t.dataset.f === 'key') AI.forgetRests(); }
+    else if (t.dataset.k) { st[t.dataset.k] = t.value; if (t.dataset.k === 'claudeKey') ui.note = ''; }
+    else return;
+    save();
+  });
+  root.addEventListener('change', (e) => { if (e.target.dataset.k === 'targetRetention' || e.target.dataset.k === 'masteryThreshold') drawLearn(); if (e.target.dataset.f === 'on') drawAI(); });
+  root.addEventListener('click', async (e) => {
+    const b = e.target.closest('button'); if (!b || b.disabled) return;
+    const d = b.dataset;
+    if (d.mode) { st.provider = d.mode; ui.note = ''; if (d.mode === 'free' && !st.chain.length) ui.suggest = true; drawAI(); await saveNow(); return; }
+    if (d.themeSet) { st.theme = d.themeSet; applyTheme(st.theme); drawTheme(); await saveNow(); return; }
+    if (d.learn) { st.targetRetention = LEARN[d.learn].r; st.masteryThreshold = LEARN[d.learn].m; drawLearn(); await saveNow(); return; }
+    if (b.id === 'ai-add') { ui.suggest = !ui.suggest; drawAI(); return; }
+    if (d.add) {
+      const p = AI.PRESETS[d.add];
+      const entry = { id: `e${Math.random().toString(36).slice(2, 8)}`, preset: d.add, key: '', base: p.base, model: p.model, on: true };
+      st.chain.push(entry); ui.suggest = false; if (d.add === 'custom') ui.details.add(entry.id);
+      drawAI(); $(`.ai-row[data-id="${entry.id}"] input[data-f=key]`)?.focus(); await saveNow(); return;
+    }
+    const item = rowOf(b);
+    if (item && d.act) {
+      const i = st.chain.indexOf(item);
+      if (d.act === 'details') { ui.details.has(item.id) ? ui.details.delete(item.id) : ui.details.add(item.id); }
+      else if (d.act === 'del') { st.chain.splice(i, 1); AI.health.delete(item.id); }
+      else { const j = d.act === 'up' ? i - 1 : i + 1; if (j >= 0 && j < st.chain.length) [st.chain[i], st.chain[j]] = [st.chain[j], st.chain[i]]; }
+      drawAI(); if (d.act !== 'details') await saveNow(); return;
+    }
+    if (b.id === 'test') {
+      await saveNow(); ui.testing = true; ui.note = ''; drawAI();
+      try {
+        if (st.provider === 'free') {
+          AI.forgetRests();
+          const rows = await AI.testChain();
+          ui.note = rows.length ? `${rows.filter((r) => r.ok).length} of ${rows.length} work.` : 'Add an AI and its key first.';
+        } else { const out = await AI.testConnection(); ui.note = `Works. Answer: "${out.slice(0, 40)}"`; }
+      } catch (err) { ui.note = err.message; }
+      ui.testing = false; drawAI();
+    }
+  });
+
   $('#export').onclick = async () => {
     try { await downloadText(`learning-tool-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(store.exportAll(), null, 1)); }
     catch (err) { toast(err.message, { type: 'error' }); }

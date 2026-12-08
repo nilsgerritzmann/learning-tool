@@ -14,11 +14,11 @@ export class AIError extends Error {
 // One entry of the chain has { id, preset, key, base, model, on }. Gemini has its own request format,
 // everything else speaks the OpenAI format.
 export const PRESETS = {
-  gemini: { label: 'Gemini', kind: 'gemini', base: '', model: 'gemini-flash-latest', keyUrl: 'https://aistudio.google.com/apikey', note: 'Reads screenshots and links.' },
-  groq: { label: 'Groq', kind: 'oai', base: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', keyUrl: 'https://console.groq.com/keys', note: 'Text only.' },
-  openrouter: { label: 'OpenRouter', kind: 'oai', base: 'https://openrouter.ai/api/v1', model: 'openrouter/free', keyUrl: 'https://openrouter.ai/settings/keys', note: 'Text only.' },
-  cerebras: { label: 'Cerebras', kind: 'oai', base: 'https://api.cerebras.ai/v1', model: 'gpt-oss-120b', keyUrl: 'https://cloud.cerebras.ai', note: 'Free trial credit with low limits. Not every service allows calls from a web app, so use Test connection.' },
-  custom: { label: 'Other', kind: 'oai', base: '', model: '', keyUrl: '', note: 'Any service with an OpenAI-compatible address.' },
+  gemini: { label: 'Gemini', kind: 'gemini', base: '', model: 'gemini-flash-latest', keyUrl: 'https://aistudio.google.com/apikey', blurb: 'Best all-rounder. Reads screenshots and links. Free daily limit.', note: 'Reads screenshots and links.' },
+  groq: { label: 'Groq', kind: 'oai', base: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', keyUrl: 'https://console.groq.com/keys', blurb: 'Very fast. Text only. Free daily limit.', note: 'Text only.' },
+  openrouter: { label: 'OpenRouter', kind: 'oai', base: 'https://openrouter.ai/api/v1', model: 'openrouter/free', keyUrl: 'https://openrouter.ai/settings/keys', blurb: 'Many free models behind one key. Text only, small daily limit.', note: 'Text only.' },
+  cerebras: { label: 'Cerebras', kind: 'oai', base: 'https://api.cerebras.ai/v1', model: 'gpt-oss-120b', keyUrl: 'https://cloud.cerebras.ai', blurb: 'Very fast. Free trial credit with low limits.', note: 'Free trial credit with low limits. Not every service allows calls from a web app, so test it.' },
+  custom: { label: 'Other', kind: 'oai', base: '', model: '', keyUrl: '', blurb: 'Any service with an OpenAI-compatible address, free or paid.', note: 'Any service with an OpenAI-compatible address.' },
 };
 export const presetOf = (e) => PRESETS[e?.preset] || PRESETS.custom;
 const labelOf = (e) => presetOf(e).label;
@@ -168,6 +168,10 @@ const callEntry = (e, args) => (presetOf(e).kind === 'gemini' ? callGemini(e, ar
 // The AIs are tried in the order of the list. An AI that just ran into its limit or was rejected is skipped for a while,
 // so the next request does not wait for it again.
 const resting = new Map(); // entry id -> time until which it is skipped
+/** What the last request to each AI showed: id -> { state: 'ok' | 'limit' | 'busy' | 'auth' | 'error', msg } */
+export const health = new Map();
+const STATE_OF = { limit: 'limit', busy: 'busy', auth: 'auth' };
+const setHealth = (e, err) => health.set(e.id, err ? { state: STATE_OF[err.kind] || 'error', msg: err.message } : { state: 'ok', msg: '' });
 const REST_MS = { limit: 10 * 60 * 1000, auth: 10 * 60 * 1000, busy: 90 * 1000 };
 export const lastAnswer = { label: '', fellBack: false };
 export const forgetRests = () => resting.clear();
@@ -189,10 +193,12 @@ async function runChain(args) {
     try {
       const text = await callEntry(e, { ...args, patient: i === order.length - 1 });
       lastAnswer.label = labelOf(e); lastAnswer.fellBack = failures.length > 0;
+      setHealth(e);
       return text;
     } catch (err) {
       if (!(err instanceof AIError)) throw err;
       if (REST_MS[err.kind]) resting.set(e.id, Date.now() + REST_MS[err.kind]);
+      setHealth(e, err);
       failures.push({ e, err });
     }
   }
@@ -206,8 +212,8 @@ async function runChain(args) {
 export async function testChain() {
   const out = [];
   for (const e of activeChain()) {
-    try { const t = await callEntry(e, { system: 'Reply with exactly: OK', parts: [{ type: 'text', text: 'Say OK.' }], maxTokens: 10, json: false }); out.push({ id: e.id, label: labelOf(e), ok: true, text: String(t).trim().slice(0, 40) }); }
-    catch (err) { out.push({ id: e.id, label: labelOf(e), ok: false, error: err.message }); }
+    try { const t = await callEntry(e, { system: 'Reply with exactly: OK', parts: [{ type: 'text', text: 'Say OK.' }], maxTokens: 10, json: false }); setHealth(e); out.push({ id: e.id, label: labelOf(e), ok: true, text: String(t).trim().slice(0, 40) }); }
+    catch (err) { setHealth(e, err instanceof AIError ? err : new AIError(err.message)); out.push({ id: e.id, label: labelOf(e), ok: false, error: err.message }); }
   }
   return out;
 }

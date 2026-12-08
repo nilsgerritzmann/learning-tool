@@ -248,6 +248,7 @@ export const DEFAULT_SETTINGS = {
   oaiModel: 'openai/gpt-oss-120b',
   claudeModel: 'claude-sonnet-5-5',
   ollamaModel: 'llama3.1',
+  theme: 'auto',              // 'auto' | 'light' | 'dark'
   dailyMaxMinutes: 60,
   targetRetention: 0.9,
   masteryThreshold: 0.9,
