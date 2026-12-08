@@ -4,6 +4,7 @@ import { all, get, settings, saveSettings } from './store.js';
 import * as M from './model.js';
 import * as P from './plan.js';
 import * as AI from './ai.js';
+import { readFile, ACCEPT } from './files.js';
 import { correctSet, isMulti, isRight } from './exam.js';
 import { GRADES, Rating, preview, humanInterval, recall, isNew } from './srs.js';
 import { $, $$, esc, md, pct, fmtDate, relDue, bar, masteryColor, toast, modal, closeModal, confirmBox, promptBox, busy, attachSmartPaste } from './ui.js';
@@ -357,30 +358,112 @@ function renderWelcome() {
 // =====================================================================
 // New topic
 // =====================================================================
+const BUCKETS = [
+  ['material', 'Material', 'Lecture slides, scripts, tutorials, a textbook chapter. This is what cards are made from.'],
+  ['exam', 'Past exams', 'Old exams, practice tests, sample questions. These set the question style and show what gets asked.'],
+  ['other', 'Other', 'A syllabus, a table of contents, your own summary. If an outline is in here, the learning path follows it.'],
+];
+// Kept between renders so leaving the page does not throw away what was read.
+let draft = null;
+const newDraft = () => ({ name: '', deadline: '', files: [], outline: null, reading: '' });
+
 function renderNewTopic() {
+  if (!draft) draft = newDraft();
+  if (draft.outline) return renderOutlineCheck();
   const hasPl = all('topics').some((t) => t.name === 'PL-300 Power BI Data Analyst');
+  const n = draft.files.length;
+  const zone = ([key, title, hint]) => {
+    const mine = draft.files.filter((f) => f.bucket === key);
+    return `<div class="drop" data-bucket="${key}">
+      <h3>${title}</h3><p class="sub">${hint}</p>
+      ${mine.length ? `<ul class="droplist">${mine.map((f) => `<li><span class="ellipsis">${esc(f.name)}</span><span class="sub nowrap">${f.kind === 'image' ? 'photo' : `${f.sections.length} sections · ${f.words.toLocaleString()} words`}</span><button class="icon" data-drop-del="${f.uid}" title="Remove">✕</button></li>`).join('')}</ul>` : ''}
+      <label class="btn small">Add files<input type="file" multiple accept="${ACCEPT}" data-add="${key}" hidden></label>
+    </div>`;
+  };
   view().innerHTML = `
     <header class="page-head"><h1>New topic</h1></header>
-    ${hasPl ? '' : `<div class="panel"><div class="row between wrap"><div><h3>PL-300 template</h3><p class="sub">The Microsoft Learn course as a ready-made skill map.</p></div><button class="btn" id="use-pl">Use template</button></div></div>`}
-    <form class="panel form" id="new-topic">
-      <label>Name <input name="name" required placeholder="e.g. IFRS 16 Leases" autofocus></label>
-      <label>Goal <input name="goal" placeholder="e.g. Explain and apply IFRS 16 in a case interview"></label>
-      <label>Deadline <input type="date" name="deadline"></label>
-      <label>Outline <span class="hint">One line per chapter. Indent a line to put it inside the one above. Two levels are plenty. Leave empty to build it by hand.</span>
-        <textarea name="outline" rows="10" placeholder="# Recognition\n- Definition of a lease\n- Lease term\n# Measurement\n- Lease liability\n- Right-of-use asset"></textarea></label>
-      <div class="row end"><button class="btn primary">Create topic</button></div>
-    </form>`;
-  $('#use-pl') && ($('#use-pl').onclick = async () => {
-    const t = await M.createPl300Topic('');
-    toast('PL-300 topic created. Set the exam date in the topic settings.');
-    go(`#topic-${t.id}`);
+    <form class="panel form" id="new-top">
+      <div class="grid2">
+        <label>Name <input name="name" required placeholder="e.g. Managerial Accounting" value="${esc(draft.name)}" autofocus></label>
+        <label>Exam date <span class="hint">Optional. Drives the daily plan.</span><input type="date" name="deadline" value="${esc(draft.deadline)}"></label>
+      </div>
+    </form>
+    <h2 class="h2 sec-head">Your documents <span class="sub">Read on this device. Nothing is sent anywhere until you build the path.</span></h2>
+    <div class="drops">${BUCKETS.map(zone).join('')}</div>
+    ${draft.reading ? `<p class="sub reading"><span class="spin"></span>${esc(draft.reading)}</p>` : ''}
+    <div class="row gap wrap newtop-go">
+      <button class="btn primary" id="build" ${n ? '' : 'disabled'}>Build the learning path</button>
+      <button class="btn" id="empty">Start empty</button>
+      ${hasPl ? '' : '<button class="btn" id="use-pl">PL-300 template</button>'}
+    </div>
+    <p class="sub">${n ? 'One cheap AI call reads the structure of these documents, not every word. You check the result before anything is created.' : 'No documents? Start empty and add material module by module as you go.'}</p>`;
+
+  const form = () => Object.fromEntries(new FormData($('#new-top')));
+  const keep = () => { const f = form(); draft.name = f.name || ''; draft.deadline = f.deadline || ''; };
+  $('#new-top').oninput = keep;
+  $('#new-top').onsubmit = (e) => { e.preventDefault(); $('#build').click(); };
+
+  const take = async (bucket, list) => {
+    for (const file of list) {
+      draft.reading = `Reading ${file.name}…`; rerender();
+      try {
+        const src = await readFile(file, (i, total) => { draft.reading = `Reading ${file.name} · page ${i} of ${total}`; const el = $('.reading'); if (el) el.textContent = draft.reading; });
+        draft.files.push({ ...src, bucket, uid: Math.random().toString(36).slice(2, 9) });
+      } catch (err) { toast(err.message, { type: 'bad', ms: 6000 }); }
+    }
+    draft.reading = ''; rerender();
+  };
+  $$('[data-add]').forEach((i) => (i.onchange = () => { const files = [...i.files]; i.value = ''; take(i.dataset.add, files); }));
+  $$('[data-drop-del]').forEach((b) => (b.onclick = () => { draft.files = draft.files.filter((f) => f.uid !== b.dataset.dropDel); rerender(); }));
+  $$('.drop').forEach((d) => {
+    d.ondragover = (e) => { e.preventDefault(); d.classList.add('over'); };
+    d.ondragleave = () => d.classList.remove('over');
+    d.ondrop = (e) => { e.preventDefault(); d.classList.remove('over'); take(d.dataset.bucket, [...e.dataTransfer.files]); };
   });
-  $('#new-topic').onsubmit = async (e) => {
-    e.preventDefault();
-    const f = Object.fromEntries(new FormData(e.target));
-    const t = await M.createTopicFromOutline(f);
+
+  $('#empty').onclick = async () => { keep(); const t = await M.createTopicFromOutline({ ...draft, outline: '' }); const d = draft; draft = null; await saveSources(t.id, d.files); go(`#topic-${t.id}`); };
+  $('#use-pl') && ($('#use-pl').onclick = async () => { const t = await M.createPl300Topic(''); draft = null; toast('PL-300 topic created. Set the exam date in the topic settings.'); go(`#topic-${t.id}`); });
+  $('#build').onclick = async (e) => {
+    keep();
+    if (!draft.name.trim()) return toast('Give the topic a name first.');
+    if (!AI.aiReady()) return toast('Set up an AI key in the settings first, or start empty.', { type: 'bad' });
+    busy(e.target, true, 'Reading the structure…');
+    try {
+      draft.outline = await AI.buildOutline({ name: draft.name, sources: draft.files });
+      rerender();
+    } catch (err) { toast(err.message, { type: 'bad', ms: 7000 }); busy(e.target, false); }
+  };
+}
+
+/** Step two: the generated path as plain text, so fixing it is just typing. */
+function renderOutlineCheck() {
+  const text = AI.outlineText(draft.outline);
+  const parts = draft.outline.length;
+  const mods = draft.outline.reduce((a, p) => a + p.modules.length, 0);
+  const withText = draft.files.filter((f) => f.kind !== 'image');
+  view().innerHTML = `
+    <header class="page-head"><div><p class="eyebrow">${esc(draft.name)}</p><h1>Check the learning path</h1>
+      <p class="sub">${parts} parts and ${mods} modules, read from ${withText.length} document${withText.length === 1 ? '' : 's'}. Fix anything that is wrong. One line per entry, indent a line to put it inside the one above.</p></div></header>
+    <div class="panel form">
+      <textarea id="ol" rows="22" spellcheck="false">${esc(text)}</textarea>
+      <div class="row gap wrap"><button class="btn primary" id="make">Create topic</button><button class="btn" id="again">Build it again</button><button class="btn" id="back">Back to the documents</button></div>
+    </div>`;
+  $('#back').onclick = () => { draft.outline = null; rerender(); };
+  $('#again').onclick = async (e) => { busy(e.target, true, 'Reading…'); try { draft.outline = await AI.buildOutline({ name: draft.name, sources: draft.files }); rerender(); } catch (err) { toast(err.message, { type: 'bad' }); busy(e.target, false); } };
+  $('#make').onclick = async (e) => {
+    busy(e.target, true, 'Creating…');
+    const d = draft;
+    const t = await M.createTopicFromOutline({ name: d.name, goal: '', deadline: d.deadline, outline: $('#ol').value });
+    await saveSources(t.id, d.files);
+    draft = null;
+    toast(`${d.name} created. Open a module and add its material.`);
     go(`#topic-${t.id}`);
   };
+}
+
+/** The documents stay with the topic, unsorted, until cards are made from them. */
+async function saveSources(topicId, files) {
+  if (files.length) await M.addSources(topicId, files);
 }
 
 // =====================================================================

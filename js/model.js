@@ -183,6 +183,16 @@ export async function addSnippet({ topicId, conceptId, kind = 'text', title = ''
   return put('snippets', { id: uid(), topicId, conceptId, kind, title, text, images, url, createdAt: now() });
 }
 
+/** Documents added when a topic is created. They sit at the topic until cards are made from them. */
+export async function addSources(topicId, list) {
+  const rows = list.map((s) => ({
+    id: uid(), topicId, conceptId: '', bucket: s.bucket || 'material', kind: s.kind || 'text',
+    title: s.name || '', text: s.text || '', sections: s.sections || [], images: s.images || [], url: '', createdAt: now(),
+  }));
+  await putMany('snippets', rows);
+  return rows;
+}
+
 export async function moveSnippet(id, conceptId) {
   return put('snippets', { ...get('snippets', id), conceptId });
 }

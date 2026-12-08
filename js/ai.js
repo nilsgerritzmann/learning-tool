@@ -590,3 +590,55 @@ Stay under 180 words. State only what the material shows. If a part cannot be to
   if (!out) throw new AIError('Claude gave no profile. Try again with more of the exam.');
   return out;
 }
+
+/**
+ * A learning path from the documents someone dropped in when creating a topic.
+ * Only structure is sent, not the whole lecture: a syllabus in full, otherwise the section titles
+ * of the material. That keeps this to a single cheap call even for 500 slides.
+ * sources: [{ bucket:'material'|'exam'|'other', name, sections:[{title,text}], text }]
+ * Returns [{ title, modules:[string] }]
+ */
+export async function buildOutline({ name, goal = '', sources = [] }) {
+  const of = (b) => sources.filter((s) => s.bucket === b && s.text);
+  const titlesOf = (s) => s.sections.map((x) => x.title).filter(Boolean).slice(0, 400);
+  const blocks = [];
+  for (const s of of('other')) blocks.push(`--- Outline or summary: ${s.name} ---\n${s.text.slice(0, 12000)}`);
+  for (const s of of('material')) {
+    const t = titlesOf(s);
+    blocks.push(`--- Course material: ${s.name} (${s.sections.length} sections) ---\n${t.length ? t.join('\n') : s.text.slice(0, 4000)}`);
+  }
+  const exams = of('exam');
+  if (exams.length) blocks.push(`--- From a past exam, for the wording and the scope (do not turn single questions into modules) ---\n${exams[0].text.slice(0, 4000)}`);
+  if (!blocks.length) throw new AIError('Add at least one document with text in it first.');
+
+  const system = `You turn the documents of a course into a learning path for a spaced-repetition app.
+Rules:
+- Two levels only. Top level: 4 to 10 parts, in the order they are taught. Second level: 2 to 12 modules inside each part.
+- A module is one learnable unit, small enough for roughly 5 to 15 flashcards and large enough to be worth a heading. Never one module per slide.
+- Use the wording of the material. Keep the original language of the material. No numbering, no "Chapter 1", no "Introduction to" unless the material says so.
+- If a document is already an outline or a syllabus, follow it instead of inventing your own.
+- Cover the whole course. Leave out organisational parts such as the schedule, the literature list, exam dates and contact pages.
+Answer with JSON only, no commentary.`;
+  const parts = [{ type: 'text', text: `Course: ${name}${goal ? `\nGoal: ${goal}` : ''}
+
+JSON format: {"outline":[{"title":"Part title","modules":["Module","Module"]}]}
+
+${blocks.join('\n\n')}` }];
+  const read = (data) => (data.outline || data.parts || (Array.isArray(data) ? data : []))
+    .map((p) => ({ title: String(p.title || p.name || '').trim(), modules: (p.modules || p.children || p.items || []).map((m) => String(m.title || m).trim()).filter(Boolean) }))
+    .filter((p) => p.title);
+  const check = (list) => {
+    const p = [];
+    if (!list.length) p.push({ i: 0, why: 'The outline is empty.' });
+    list.forEach((x, i) => {
+      if (x.title.length > 90) p.push({ i, why: `Part "${x.title.slice(0, 40)}..." has a title far too long for a heading.` });
+      if (!x.modules.length) p.push({ i, why: `Part "${x.title}" has no modules inside it.` });
+      if (x.modules.length > 14) p.push({ i, why: `Part "${x.title}" has ${x.modules.length} modules. Merge them into at most 12.` });
+    });
+    return p;
+  };
+  return jsonTask({ system, parts, maxTokens: 3000, read, check });
+}
+
+/** The outline as the indented text the topic editor and createTopicFromOutline understand. */
+export const outlineText = (outline) => outline.map((p) => `# ${p.title}\n${p.modules.map((m) => `- ${m}`).join('\n')}`).join('\n');

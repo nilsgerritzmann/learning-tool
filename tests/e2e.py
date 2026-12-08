@@ -9,6 +9,7 @@ from playwright.sync_api import sync_playwright, expect
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT = 8123
+FX = os.path.join(ROOT, 'tests', 'fixtures')
 BASE = f'http://localhost:{PORT}/'
 
 PROFILE_MOCK = "Question types\n- Single answer, some multiple answer.\n\nDepth\n- Applying rules to a case.\n\nWording style\n- Short setup, then a question.\n\nFrequent topics\n- Leverage and WACC."
@@ -32,6 +33,11 @@ def fake_claude(route):
             {'card': 1, 'question': 'Q-multi-gen. Select two.', 'options': ['a', 'b', 'c', 'd', 'e'], 'correct': [0, 3], 'explanation': 'e'},
         ]}
         out = {'content': [{'type': 'text', 'text': json.dumps(qs)}]}
+    elif 'learning path' in system:
+        out = {'content': [{'type': 'text', 'text': json.dumps({'outline': [
+            {'title': 'Cost concepts', 'modules': ['Fixed and variable costs', 'Contribution margin']},
+            {'title': 'Decision making', 'modules': ['Break-even analysis', 'Make or buy']},
+        ]})}]}
     elif 'flashcards' in system:
         out = {'content': [{'type': 'text', 'text': json.dumps({'cards': [{'front': 'F?', 'back': 'B'}]})}]}
     else:
@@ -100,6 +106,48 @@ def main():
               await AI.generateQuiz({ topic: t, scope: 'x', cards: [{ id: 'k', conceptId: ids.c, concept: 'Capital structure', front: 'F', back: 'B' }], count: 2 }); }""", ids)
             check(not any('Exam profile of the real exam' in c['system'] for c in calls), 'no profile text in prompts when the topic has no profile')
             calls.clear()
+
+            # ---------- new topic from documents ----------
+            page.goto(BASE + '#today')
+            page.goto(BASE + '#new')
+            page.wait_for_selector('.drop[data-bucket=material]')
+            page.fill('input[name=name]', 'Managerial Accounting')
+            page.fill('input[name=deadline]', '2027-03-01')
+            page.set_input_files('[data-add=material]', [FX + '/lecture.pptx', FX + '/notes.md'])
+            page.wait_for_selector('.drop[data-bucket=material] .droplist li:nth-child(2)')
+            page.set_input_files('[data-add=exam]', [FX + '/exam.pdf'])
+            page.wait_for_selector('.drop[data-bucket=exam] .droplist li')
+            page.set_input_files('[data-add=other]', [FX + '/syllabus.docx'])
+            page.wait_for_selector('.drop[data-bucket=other] .droplist li')
+            mat = page.inner_text('.drop[data-bucket=material]')
+            check('lecture.pptx' in mat and '3 sections' in mat, 'PowerPoint is read into slides in the browser')
+            check('69 words' in page.inner_text('.drop[data-bucket=exam]'), 'PDF text is read in the browser')
+            check('syllabus.docx' in page.inner_text('.drop[data-bucket=other]'), 'Word file is read in the browser')
+            calls.clear()
+            page.click('#build')
+            page.wait_for_selector('#ol')
+            sent = calls[-1]
+            check('Cost accounting basics' in sent['user'], 'slide titles go to the outline call')
+            check('Break-even' in sent['user'], 'the exam text is used for wording')
+            check('Fixed and variable costs' in sent['user'] or 'Syllabus' in sent['user'], 'the syllabus goes in full')
+            check('Fixed vs variable costs' not in sent['user'], 'slide bodies are left out, only titles are sent')
+            check(len(calls) == 1, 'one call builds the whole path')
+            check('Cost concepts' in page.input_value('#ol') and '- Break-even analysis' in page.input_value('#ol'), 'the path comes back as editable text')
+            page.fill('#ol', page.input_value('#ol') + chr(10) + '- Extra module')
+            page.click('#make')
+            page.wait_for_selector('.tree')
+            made = ev("""async () => { const S = await import('./js/store.js');
+              const t = S.all('topics').find((x) => x.name === 'Managerial Accounting');
+              const cs = S.all('concepts').filter((c) => c.topicId === t.id);
+              const sn = S.all('snippets').filter((c) => c.topicId === t.id);
+              return { deadline: t.deadline, titles: cs.map((c) => c.title), buckets: sn.map((s) => s.bucket).sort(), slides: (sn.find((s) => s.title === 'lecture.pptx') || {}).sections.length };
+            }""")
+            check(made['deadline'] == '2027-03-01', 'the exam date is kept')
+            check('Break-even analysis' in made['titles'] and 'Extra module' in made['titles'], 'edits to the path are used')
+            check(made['buckets'] == ['exam', 'material', 'material', 'other'], 'all four documents stay with the topic')
+            check(made['slides'] == 3, 'the slides are stored section by section for later')
+            ev("""async () => { const S = await import('./js/store.js'); const M = await import('./js/model.js');
+              const t = S.all('topics').find((x) => x.name === 'Managerial Accounting'); if (t) await M.deleteTopic(t.id); }""")
 
             # ---------- profile editor ----------
             page.goto(BASE + f'#topic-{tid}')
