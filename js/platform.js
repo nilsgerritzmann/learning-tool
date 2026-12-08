@@ -102,9 +102,9 @@ const MCP_HELP = {
 /** Fetch a web page as readable text: { title, text, truncated }. */
 export async function fetchPage(url) {
   if (isWeb()) {
-    if (!platform.webFetch?.()) throw new Error('Loading pages needs your Claude API key. Add it in Settings.');
-    const { fetchPageViaClaude } = await import('./ai.js');
-    const page = await fetchPageViaClaude(url);
+    if (!platform.webFetch?.()) throw new Error('Loading pages needs a Gemini key or a Claude API key. Add one in Settings, or paste the text instead.');
+    const { fetchPageVia } = await import('./ai.js');
+    const page = await fetchPageVia(url);
     const text = cleanPage(page.text).slice(0, 60000);
     return { url, title: page.title || url, text, truncated: page.text.length > 60000 };
   }

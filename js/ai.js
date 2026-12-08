@@ -1,11 +1,251 @@
-// AI layer. One interface, two adapters: Claude API (your own key) and a local Ollama model.
+// AI layer. One interface, several adapters: a chain of free AIs (Gemini, Groq, ...), the Claude API, a local Ollama model, and Claude inside the installed app.
 // Everything AI-generated is returned to the caller as a draft; nothing is saved here.
 import { settings } from './store.js';
 import { platform, toBlob, blobToDataUrl } from './platform.js';
 import { profileBlock, normalizeQuestions, cleanProfile } from './exam.js';
 import { checkCards, checkQuestions, keepGood, problemList } from './quality.js';
 
-export class AIError extends Error {}
+/** kind: 'limit' | 'busy' | 'auth' | 'other'. The chain uses it to decide how long to leave an AI alone. */
+export class AIError extends Error {
+  constructor(message, kind = 'other') { super(message); this.kind = kind; }
+}
+
+// ---------- the free AIs ----------
+// One entry of the chain has { id, preset, key, base, model, on }. Gemini has its own request format,
+// everything else speaks the OpenAI format.
+export const PRESETS = {
+  gemini: { label: 'Gemini', kind: 'gemini', base: '', model: 'gemini-flash-latest', keyUrl: 'https://aistudio.google.com/apikey', note: 'Reads screenshots and links.' },
+  groq: { label: 'Groq', kind: 'oai', base: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', keyUrl: 'https://console.groq.com/keys', note: 'Text only.' },
+  openrouter: { label: 'OpenRouter', kind: 'oai', base: 'https://openrouter.ai/api/v1', model: 'openrouter/free', keyUrl: 'https://openrouter.ai/settings/keys', note: 'Text only.' },
+  cerebras: { label: 'Cerebras', kind: 'oai', base: 'https://api.cerebras.ai/v1', model: 'gpt-oss-120b', keyUrl: 'https://cloud.cerebras.ai', note: 'Free trial credit with low limits. Not every service allows calls from a web app, so use Test connection.' },
+  custom: { label: 'Other', kind: 'oai', base: '', model: '', keyUrl: '', note: 'Any service with an OpenAI-compatible address.' },
+};
+export const presetOf = (e) => PRESETS[e?.preset] || PRESETS.custom;
+const labelOf = (e) => presetOf(e).label;
+const usable = (e) => !!(e && e.on !== false && e.key && (presetOf(e).kind === 'gemini' || (e.base && e.model)));
+
+// What keys of each service look like, to explain a rejected key
+const KEY_SHAPES = { groq: ['gsk_', 'console.groq.com/keys'], openrouter: ['sk-or-', 'openrouter.ai/settings/keys'], gemini: ['AIza', 'aistudio.google.com/apikey'], cerebras: ['csk-', 'cloud.cerebras.ai'] };
+function keyHelp(preset, key, label) {
+  const [prefix, where] = KEY_SHAPES[preset] || [];
+  const k = String(key || '').trim();
+  let hint = '';
+  if (prefix && k && !k.startsWith(prefix)) {
+    const other = Object.entries(KEY_SHAPES).find(([, [p]]) => k.startsWith(p));
+    hint = other ? ` The key you entered looks like a ${PRESETS[other[0]].label} key.` : ` ${label} keys start with "${prefix}".`;
+  }
+  return `${label} did not accept the key.${hint} Copy it again from ${where || 'the service'} and paste it in Settings.`;
+}
+
+/** Free AIs that are switched on and filled in, in the order they are tried. */
+export const activeChain = () => settings().chain.filter(usable);
+
+export function aiReady() {
+  const s = settings();
+  if (s.provider === 'builtin') return !!platform.sample;
+  if (s.provider === 'claude') return !!s.claudeKey;
+  if (s.provider === 'free') return activeChain().length > 0;
+  return s.provider === 'ollama';
+}
+
+export function providerLabel() {
+  const s = settings();
+  if (s.provider === 'builtin') return 'Claude (your account)';
+  if (s.provider === 'claude') return `Claude (${s.claudeModel})`;
+  if (s.provider === 'free') { const names = activeChain().map(labelOf); return names.length ? `Free AIs (${names.join(', ')})` : 'Free AIs'; }
+  if (s.provider === 'ollama') return `Ollama (${s.ollamaModel})`;
+  return 'no AI';
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const LIMIT_MSG = (name) => `The free limit of ${name} is used up for now. Wait a minute and try again. If the daily limit is reached, it resets tomorrow.`;
+const NOT_REACHED = (name) => `Could not reach ${name}. Check your internet connection and the address in Settings. Some services do not allow calls from a web app.`;
+
+/** Seconds to wait from a 429 answer, or null. */
+function retryAfter(res, body) {
+  const h = Number(res.headers.get('retry-after'));
+  if (Number.isFinite(h) && h > 0) return h;
+  const d = (body?.error?.details || []).find((x) => String(x['@type'] || '').includes('RetryInfo'))?.retryDelay;
+  const n = parseFloat(d);
+  return Number.isFinite(n) ? n : null;
+}
+
+// Google Gemini (free key from aistudio.google.com)
+export const GEMINI_FALLBACK = 'gemini-flash-lite-latest';
+export const BUSY_WAITS = [1500, 4000]; // ms to wait before each retry when the model is overloaded
+
+// args: { system, parts, maxTokens, json, tools, whole, patient }
+// patient: false when another AI is waiting in the chain, so there is no point in waiting here
+async function callGemini(e, args, attempt = 0, model = null) {
+  const { system, parts, maxTokens, json, tools, whole, patient = true } = args;
+  const chosen = e.model || 'gemini-flash-latest';
+  model = model || chosen;
+  const user = parts.map((p) => {
+    if (p.type === 'image') {
+      const [head, data] = p.dataUrl.split(',');
+      return { inline_data: { mime_type: head.match(/data:(.*?);/)?.[1] || 'image/png', data } };
+    }
+    return { text: p.text };
+  });
+  const generationConfig = { maxOutputTokens: Math.min(32000, maxTokens + 8000), temperature: json ? 0.4 : 0.6 };
+  if (json) generationConfig.responseMimeType = 'application/json';
+  let res;
+  try {
+    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': e.key },
+      body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: user }], generationConfig, ...(tools ? { tools } : {}) }),
+    });
+  } catch { throw new AIError(NOT_REACHED('Gemini'), 'other'); }
+  const body = await res.json().catch(() => ({}));
+  if (res.status === 429) {
+    const wait = retryAfter(res, body);
+    if (patient && !attempt && wait != null && wait <= 30) { await sleep(wait * 1000 + 500); return callGemini(e, args, 1, model); }
+    if (model !== GEMINI_FALLBACK) return callGemini(e, args, 0, GEMINI_FALLBACK); // the lighter model has its own free limit
+    throw new AIError(LIMIT_MSG('Gemini'), 'limit');
+  }
+  if (res.status === 503 || res.status === 500 || res.status === 529) {
+    // overloaded: wait and retry, then switch to the lighter model once
+    if (patient && attempt < BUSY_WAITS.length) { await sleep(BUSY_WAITS[attempt]); return callGemini(e, args, attempt + 1, model); }
+    if (model !== GEMINI_FALLBACK) return callGemini(e, args, 0, GEMINI_FALLBACK);
+    throw new AIError('Gemini is overloaded right now. This usually passes within a few minutes. Try again soon.', 'busy');
+  }
+  if (res.status === 401 || res.status === 403 || (res.status === 400 && /api.?key/i.test(body?.error?.message || ''))) throw new AIError(keyHelp('gemini', e.key, 'Gemini'), 'auth');
+  if (res.status === 404) throw new AIError(`Gemini does not know the model "${model}". Use gemini-flash-latest in Settings.`, 'other');
+  if (!res.ok) throw new AIError(`Gemini error ${res.status}: ${body?.error?.message || res.statusText}`, 'other');
+  const cand = body.candidates?.[0];
+  const text = (cand?.content?.parts || []).filter((p) => p.text && !p.thought).map((p) => p.text).join('');
+  if (!text) {
+    if (body.promptFeedback?.blockReason || cand?.finishReason === 'SAFETY') throw new AIError('Gemini declined this request. Change the material and try again.', 'other');
+    if (cand?.finishReason === 'MAX_TOKENS') throw new AIError('Gemini ran out of room for the answer. Try again with less material.', 'other');
+    throw new AIError('Gemini gave no answer. Try again.', 'other');
+  }
+  return whole ? { text, body } : text;
+}
+
+// Any OpenAI-compatible API: Groq, OpenRouter, Cerebras and others
+async function callOai(e, { system, parts, maxTokens, json, patient = true }, attempt = 0) {
+  const name = labelOf(e);
+  const hasImages = parts.some((p) => p.type === 'image');
+  const content = hasImages
+    ? parts.map((p) => (p.type === 'image' ? { type: 'image_url', image_url: { url: p.dataUrl } } : { type: 'text', text: p.text }))
+    : parts.map((p) => p.text).join('\n\n');
+  const payload = { model: e.model, max_tokens: maxTokens + 4000, temperature: json ? 0.4 : 0.6, messages: [{ role: 'system', content: system }, { role: 'user', content }] };
+  if (json) payload.response_format = { type: 'json_object' };
+  const again = (over, n) => callOai(e, { system, parts, maxTokens, json, patient, ...over }, n);
+  let res;
+  try {
+    res = await fetch(`${e.base.replace(/\/$/, '')}/chat/completions`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${e.key}` },
+      body: JSON.stringify(payload),
+    });
+  } catch { throw new AIError(NOT_REACHED(name), 'other'); }
+  const body = await res.json().catch(() => ({}));
+  const msg = body?.error?.message || res.statusText;
+  if (res.status === 429) {
+    const wait = retryAfter(res, body);
+    if (patient && !attempt && wait != null && wait <= 30) { await sleep(wait * 1000 + 500); return again({}, 1); }
+    throw new AIError(LIMIT_MSG(name), 'limit');
+  }
+  if ((res.status === 503 || res.status === 502 || res.status === 500) && patient && attempt < 2) { await sleep(BUSY_WAITS[attempt] || 4000); return again({}, attempt + 1); }
+  if (res.status === 503 || res.status === 502 || res.status === 500) throw new AIError(`${name} is overloaded right now. Try again in a few minutes.`, 'busy');
+  if (res.status === 400 && !attempt && (json || hasImages)) {
+    // some models refuse JSON mode or images: try once more as plain text
+    if (hasImages && /image|vision|multimodal|content/i.test(msg)) throw new AIError(`${name} (${e.model}) cannot read screenshots. Paste the text instead, or use Gemini for screenshots.`, 'other');
+    return again({ json: false }, 1);
+  }
+  if (res.status === 401 || res.status === 403) throw new AIError(keyHelp(e.preset, e.key, name), 'auth');
+  if (!res.ok) throw new AIError(`${name} error ${res.status}: ${msg}`, 'other');
+  const text = body.choices?.[0]?.message?.content || '';
+  if (!text) throw new AIError(`${name} gave no answer. Try again.`, 'other');
+  return text;
+}
+
+const callEntry = (e, args) => (presetOf(e).kind === 'gemini' ? callGemini(e, args) : callOai(e, args));
+
+// ---------- the chain ----------
+// The AIs are tried in the order of the list. An AI that just ran into its limit or was rejected is skipped for a while,
+// so the next request does not wait for it again.
+const resting = new Map(); // entry id -> time until which it is skipped
+const REST_MS = { limit: 10 * 60 * 1000, auth: 10 * 60 * 1000, busy: 90 * 1000 };
+export const lastAnswer = { label: '', fellBack: false };
+export const forgetRests = () => resting.clear();
+
+async function runChain(args) {
+  const all = activeChain();
+  if (!all.length) throw new AIError('Add at least one free AI and its key in Settings first.');
+  const now = Date.now();
+  let order = all.filter((e) => !(resting.get(e.id) > now));
+  if (!order.length) order = all; // all are resting: try them anyway
+  if (args.parts.some((p) => p.type === 'image')) {
+    // screenshots go to the AIs that can read them first
+    const sees = order.filter((e) => presetOf(e).kind === 'gemini');
+    order = [...sees, ...order.filter((e) => !sees.includes(e))];
+  }
+  const failures = [];
+  for (let i = 0; i < order.length; i++) {
+    const e = order[i];
+    try {
+      const text = await callEntry(e, { ...args, patient: i === order.length - 1 });
+      lastAnswer.label = labelOf(e); lastAnswer.fellBack = failures.length > 0;
+      return text;
+    } catch (err) {
+      if (!(err instanceof AIError)) throw err;
+      if (REST_MS[err.kind]) resting.set(e.id, Date.now() + REST_MS[err.kind]);
+      failures.push({ e, err });
+    }
+  }
+  if (failures.length === 1) throw failures[0].err;
+  const kinds = new Set(failures.map((f) => f.err.kind));
+  const lead = kinds.size === 1 && kinds.has('limit') ? 'All your free AIs have reached their limit for now. They reset over time, usually within a day.' : 'None of your free AIs could answer.';
+  throw new AIError(`${lead} ${failures.map((f) => `${labelOf(f.e)}: ${f.err.message}`).join(' ')}`, kinds.size === 1 ? [...kinds][0] : 'other');
+}
+
+/** Tries every switched-on AI on its own, for the Test connection button. */
+export async function testChain() {
+  const out = [];
+  for (const e of activeChain()) {
+    try { const t = await callEntry(e, { system: 'Reply with exactly: OK', parts: [{ type: 'text', text: 'Say OK.' }], maxTokens: 10, json: false }); out.push({ id: e.id, label: labelOf(e), ok: true, text: String(t).trim().slice(0, 40) }); }
+    catch (err) { out.push({ id: e.id, label: labelOf(e), ok: false, error: err.message }); }
+  }
+  return out;
+}
+
+// ---------- reading a web page ----------
+function pageDoc(url, title, text) { return { title: title || '', text: String(text || '') }; }
+
+/** Which service can load links for the web app: 'gemini' | 'claude' | null. */
+export function pageReader() {
+  const s = settings();
+  const g = s.provider === 'free' ? activeChain().find((e) => presetOf(e).kind === 'gemini') : null;
+  if (s.provider === 'claude' && s.claudeKey) return 'claude';
+  if (g) return 'gemini';
+  return s.claudeKey ? 'claude' : null;
+}
+
+export async function fetchPageVia(url) {
+  const r = pageReader();
+  if (r === 'gemini') return fetchPageViaGemini(url);
+  if (r === 'claude') return fetchPageViaClaude(url);
+  throw new AIError('Loading pages needs a Gemini key or a Claude API key. Add one in Settings, or paste the text instead.');
+}
+
+/** Load a web page with Gemini's URL context tool. Returns { title, text }. */
+export async function fetchPageViaGemini(url) {
+  const e = activeChain().find((x) => presetOf(x).kind === 'gemini');
+  if (!e) throw new AIError('Add a Gemini key in Settings first.');
+  const { text, body } = await callGemini(e, {
+    system: 'You copy web pages. Use the URL context tool to read the page. Answer with the page title on the first line, then a blank line, then the main text of the page (the article or lesson itself, without menus, cookie notes, ads or links to other pages). Copy the text as it is. Do not summarize. Do not add comments. If the page cannot be read, answer only with: PAGE_NOT_READABLE',
+    parts: [{ type: 'text', text: `Read this page: ${url}` }],
+    maxTokens: 24000, json: false, tools: [{ url_context: {} }], whole: true,
+  });
+  const status = (body.candidates?.[0]?.url_context_metadata?.url_metadata || []).map((m) => String(m.url_retrieval_status || '')).join(' ');
+  if (/PAGE_NOT_READABLE/.test(text) || /ERROR|UNSAFE/.test(status) || text.trim().length < 120) throw new AIError('The page could not be loaded. It may need a login or block readers. Copy the text in instead.');
+  const [first, ...rest] = text.trim().split('\n');
+  const long = first.length > 160 || !rest.length;
+  return pageDoc(url, long ? '' : first.replace(/^title:\s*/i, '').trim(), long ? text.trim() : rest.join('\n').trim());
+}
 
 /** Load a web page through Claude's web fetch tool (web app). Returns { title, text }. */
 export async function fetchPageViaClaude(url) {
@@ -39,147 +279,6 @@ export async function fetchPageViaClaude(url) {
   const src = doc.source || {};
   if (src.type === 'base64') throw new AIError('This link is a file, not a web page. Copy the text in instead.');
   return { title: doc.title || '', text: String(src.data || '') };
-}
-
-export const OAI_PRESETS = {
-  groq: { label: 'Groq', base: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', keyUrl: 'https://console.groq.com/keys' },
-  openrouter: { label: 'OpenRouter', base: 'https://openrouter.ai/api/v1', model: 'openrouter/free', keyUrl: 'https://openrouter.ai/settings/keys' },
-  custom: { label: 'Other', base: '', model: '', keyUrl: '' },
-};
-
-// What keys of each service look like, to explain a rejected key
-const KEY_SHAPES = { groq: ['gsk_', 'console.groq.com/keys'], openrouter: ['sk-or-', 'openrouter.ai/settings/keys'], gemini: ['AIza', 'aistudio.google.com/apikey'] };
-function keyHelp(service, key, label) {
-  const [prefix, where] = KEY_SHAPES[service] || [];
-  const k = String(key || '').trim();
-  let hint = '';
-  if (prefix && k && !k.startsWith(prefix)) {
-    const other = Object.entries(KEY_SHAPES).find(([, [p]]) => k.startsWith(p));
-    hint = other ? ` The key you entered looks like a ${other[0] === 'gemini' ? 'Gemini' : other[0] === 'groq' ? 'Groq' : 'OpenRouter'} key.` : ` ${label} keys start with "${prefix}".`;
-  }
-  return `${label} did not accept the key.${hint} Copy it again from ${where || 'the service'} and paste it in Settings.`;
-}
-
-export function aiReady() {
-  const s = settings();
-  if (s.provider === 'builtin') return !!platform.sample;
-  if (s.provider === 'claude') return !!s.claudeKey;
-  if (s.provider === 'gemini') return !!s.geminiKey;
-  if (s.provider === 'oai') return !!(s.oaiKey && s.oaiBase && s.oaiModel);
-  return s.provider === 'ollama';
-}
-
-export function providerLabel() {
-  const s = settings();
-  if (s.provider === 'builtin') return 'Claude (your account)';
-  if (s.provider === 'claude') return `Claude (${s.claudeModel})`;
-  if (s.provider === 'gemini') return `Gemini (${s.geminiModel})`;
-  if (s.provider === 'oai') return `${(OAI_PRESETS[s.oaiPreset] || OAI_PRESETS.custom).label} (${s.oaiModel})`;
-  if (s.provider === 'ollama') return `Ollama (${s.ollamaModel})`;
-  return 'no AI';
-}
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const LIMIT_MSG = (name) => `The free limit of ${name} is used up for now. Wait a minute and try again. If the daily limit is reached, it resets tomorrow.`;
-
-/** Seconds to wait from a 429 answer, or null. */
-function retryAfter(res, body) {
-  const h = Number(res.headers.get('retry-after'));
-  if (Number.isFinite(h) && h > 0) return h;
-  const d = (body?.error?.details || []).find((x) => String(x['@type'] || '').includes('RetryInfo'))?.retryDelay;
-  const n = parseFloat(d);
-  return Number.isFinite(n) ? n : null;
-}
-
-// Google Gemini (free key from aistudio.google.com)
-export const GEMINI_FALLBACK = 'gemini-flash-lite-latest';
-export const BUSY_WAITS = [1500, 4000]; // ms to wait before each retry when the model is overloaded
-
-async function callGemini(args, attempt = 0, model = null) {
-  const { system, parts, maxTokens, json } = args;
-  const s = settings();
-  const chosen = s.geminiModel || 'gemini-flash-latest';
-  model = model || chosen;
-  const user = parts.map((p) => {
-    if (p.type === 'image') {
-      const [head, data] = p.dataUrl.split(',');
-      return { inline_data: { mime_type: head.match(/data:(.*?);/)?.[1] || 'image/png', data } };
-    }
-    return { text: p.text };
-  });
-  const generationConfig = { maxOutputTokens: Math.min(32000, maxTokens + 8000), temperature: json ? 0.4 : 0.6 };
-  if (json) generationConfig.responseMimeType = 'application/json';
-  let res;
-  try {
-    res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-goog-api-key': s.geminiKey },
-      body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: user }], generationConfig }),
-    });
-  } catch { throw new AIError('Could not reach Gemini. Check your internet connection.'); }
-  const body = await res.json().catch(() => ({}));
-  if (res.status === 429) {
-    const wait = retryAfter(res, body);
-    if (!attempt && wait != null && wait <= 30) { await sleep(wait * 1000 + 500); return callGemini(args, 1, model); }
-    if (model !== GEMINI_FALLBACK) return callGemini(args, 0, GEMINI_FALLBACK); // the lighter model has its own free limit
-    throw new AIError(LIMIT_MSG('Gemini'));
-  }
-  if (res.status === 503 || res.status === 500 || res.status === 529) {
-    // overloaded: wait and retry, then switch to the lighter model once
-    if (attempt < BUSY_WAITS.length) { await sleep(BUSY_WAITS[attempt]); return callGemini(args, attempt + 1, model); }
-    if (model !== GEMINI_FALLBACK) return callGemini(args, 0, GEMINI_FALLBACK);
-    throw new AIError('Gemini is overloaded right now. This usually passes within a few minutes. Try again soon.');
-  }
-  if (res.status === 401 || res.status === 403 || (res.status === 400 && /api.?key/i.test(body?.error?.message || ''))) throw new AIError(keyHelp('gemini', s.geminiKey, 'Gemini'));
-  if (res.status === 404) throw new AIError(`Gemini does not know the model "${model}". Use gemini-flash-latest in Settings.`);
-  if (!res.ok) throw new AIError(`Gemini error ${res.status}: ${body?.error?.message || res.statusText}`);
-  const cand = body.candidates?.[0];
-  const text = (cand?.content?.parts || []).filter((p) => p.text && !p.thought).map((p) => p.text).join('');
-  if (!text) {
-    if (body.promptFeedback?.blockReason || cand?.finishReason === 'SAFETY') throw new AIError('Gemini declined this request. Change the material and try again.');
-    if (cand?.finishReason === 'MAX_TOKENS') throw new AIError('Gemini ran out of room for the answer. Try again with less material.');
-    throw new AIError('Gemini gave no answer. Try again.');
-  }
-  return text;
-}
-
-// Any OpenAI-compatible API: Groq, OpenRouter and others
-async function callOai({ system, parts, maxTokens, json }, attempt = 0) {
-  const s = settings();
-  const name = (OAI_PRESETS[s.oaiPreset] || OAI_PRESETS.custom).label;
-  const hasImages = parts.some((p) => p.type === 'image');
-  const content = hasImages
-    ? parts.map((p) => (p.type === 'image' ? { type: 'image_url', image_url: { url: p.dataUrl } } : { type: 'text', text: p.text }))
-    : parts.map((p) => p.text).join('\n\n');
-  const payload = { model: s.oaiModel, max_tokens: maxTokens + 4000, temperature: json ? 0.4 : 0.6, messages: [{ role: 'system', content: system }, { role: 'user', content }] };
-  if (json) payload.response_format = { type: 'json_object' };
-  let res;
-  try {
-    res = await fetch(`${s.oaiBase.replace(/\/$/, '')}/chat/completions`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${s.oaiKey}` },
-      body: JSON.stringify(payload),
-    });
-  } catch { throw new AIError(`Could not reach ${name}. Check your internet connection and the address in Settings.`); }
-  const body = await res.json().catch(() => ({}));
-  const msg = body?.error?.message || res.statusText;
-  if (res.status === 429) {
-    const wait = retryAfter(res, body);
-    if (!attempt && wait != null && wait <= 30) { await sleep(wait * 1000 + 500); return callOai({ system, parts, maxTokens, json }, 1); }
-    throw new AIError(LIMIT_MSG(name));
-  }
-  if ((res.status === 503 || res.status === 502 || res.status === 500) && attempt < 2) { await sleep(BUSY_WAITS[attempt] || 4000); return callOai({ system, parts, maxTokens, json }, attempt + 1); }
-  if (res.status === 503 || res.status === 502) throw new AIError(`${name} is overloaded right now. Try again in a few minutes.`);
-  if (res.status === 400 && !attempt && (json || hasImages)) {
-    // some models refuse JSON mode or images: try once more as plain text
-    if (hasImages && /image|vision|multimodal|content/i.test(msg)) throw new AIError(`${name} (${s.oaiModel}) cannot read screenshots. Paste the text instead, or use Gemini for screenshots.`);
-    return callOai({ system, parts, maxTokens, json: false }, 1);
-  }
-  if (res.status === 401 || res.status === 403) throw new AIError(keyHelp(s.oaiPreset, s.oaiKey, name));
-  if (!res.ok) throw new AIError(`${name} error ${res.status}: ${msg}`);
-  const text = body.choices?.[0]?.message?.content || '';
-  if (!text) throw new AIError(`${name} gave no answer. Try again.`);
-  return text;
 }
 
 // parts: [{type:'text', text}, {type:'image', dataUrl}]
@@ -274,17 +373,11 @@ export async function complete({ system, parts, maxTokens = 4000, json = false, 
     if (!s.claudeKey) throw new AIError('Add your Claude API key in Settings first.');
     return callClaude({ system, parts, maxTokens });
   }
-  if (s.provider === 'gemini') {
-    if (!s.geminiKey) throw new AIError('Add your Gemini key in Settings first.');
-    return callGemini({ system, parts, maxTokens, json });
-  }
-  if (s.provider === 'oai') {
-    if (!s.oaiKey) throw new AIError('Add your API key in Settings first.');
-    return callOai({ system, parts, maxTokens, json });
-  }
+  if (s.provider === 'free') return runChain({ system, parts, maxTokens, json });
   if (s.provider === 'ollama') return callOllama({ system, parts, json });
   throw new AIError('No AI provider is set up. Choose one in Settings.');
 }
+
 
 export function parseJson(text) {
   const t = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');

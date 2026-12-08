@@ -206,11 +206,39 @@ export const get = (store, id) => state[store].get(id);
 // ---- settings ----
 // API keys stay on the device: never synced, never in a backup.
 export const SECRET_KEYS = ['claudeKey', 'geminiKey', 'oaiKey'];
-export const stripSecrets = (rec) => ({ ...rec, value: { ...rec.value, ...Object.fromEntries(SECRET_KEYS.map((k) => [k, ''])) } });
-export const keepSecrets = (rec, local) => ({ ...rec, value: { ...rec.value, ...Object.fromEntries(SECRET_KEYS.map((k) => [k, local?.value?.[k] || ''])) } });
+
+// Older versions kept one Gemini key and one OpenAI-compatible key. They become the first entries of the chain.
+export function legacyChain(v = {}) {
+  const out = [];
+  if (v.geminiKey) out.push({ id: 'gemini', preset: 'gemini', key: v.geminiKey, base: '', model: v.geminiModel || 'gemini-flash-latest', on: true });
+  if (v.oaiKey) out.push({ id: 'oai', preset: v.oaiPreset || 'groq', key: v.oaiKey, base: v.oaiBase || '', model: v.oaiModel || '', on: true });
+  return v.provider === 'oai' ? out.reverse() : out;
+}
+const chainOf = (v) => (Array.isArray(v?.chain) ? v.chain : legacyChain(v || {}));
+
+export const stripSecrets = (rec) => ({
+  ...rec,
+  value: {
+    ...rec.value,
+    ...Object.fromEntries(SECRET_KEYS.map((k) => [k, ''])),
+    ...(Array.isArray(rec.value?.chain) ? { chain: rec.value.chain.map((e) => ({ ...e, key: '' })) } : {}),
+  },
+});
+export const keepSecrets = (rec, local) => {
+  const localChain = chainOf(local?.value);
+  return {
+    ...rec,
+    value: {
+      ...rec.value,
+      ...Object.fromEntries(SECRET_KEYS.map((k) => [k, local?.value?.[k] || ''])),
+      ...(Array.isArray(rec.value?.chain) ? { chain: rec.value.chain.map((e) => ({ ...e, key: localChain.find((l) => l.id === e.id)?.key || '' })) } : {}),
+    },
+  };
+};
 
 export const DEFAULT_SETTINGS = {
-  provider: '',               // 'builtin' (Claude in the app) | 'claude' | 'gemini' | 'oai' (OpenAI-compatible) | 'ollama' | 'none'
+  provider: '',               // 'builtin' (Claude in the app) | 'claude' | 'free' (chain of free AIs) | 'ollama' | 'none'
+  chain: null,                // free AIs in the order they are tried: [{ id, preset, key, base, model, on }]. null = not set yet
   claudeKey: '',
   geminiKey: '',
   geminiModel: 'gemini-flash-latest',
@@ -230,13 +258,15 @@ export const DEFAULT_SETTINGS = {
 export function settings() {
   const row = state.settings.get('app');
   const s = { ...DEFAULT_SETTINGS, ...(row ? row.value : {}) };
+  s.chain = chainOf(s).map((e) => ({ on: true, base: '', model: '', ...e }));
+  if (s.provider === 'gemini' || s.provider === 'oai') s.provider = 'free'; // older versions
   // pick a provider that works where the app runs
   if (platform.env === 'artifact') {
     if (!['builtin', 'none'].includes(s.provider)) s.provider = platform.sample ? 'builtin' : 'none';
     s.claudeKey = '';
   } else if (platform.env === 'web') {
-    if (!['claude', 'gemini', 'oai', 'none'].includes(s.provider)) s.provider = s.claudeKey ? 'claude' : s.geminiKey ? 'gemini' : 'none';
-  } else if (!['claude', 'gemini', 'oai', 'ollama', 'none'].includes(s.provider)) s.provider = 'none';
+    if (!['claude', 'free', 'none'].includes(s.provider)) s.provider = s.claudeKey ? 'claude' : s.chain.length ? 'free' : 'none';
+  } else if (!['claude', 'free', 'ollama', 'none'].includes(s.provider)) s.provider = 'none';
   return s;
 }
 
@@ -256,10 +286,15 @@ export function exportAll() {
 
 export async function importAll(data) {
   if (!data || data.app !== 'learning-tool') throw new Error('This file is not a backup from this app.');
-  const keep = Object.fromEntries(SECRET_KEYS.map((k) => [k, settings()[k]]));
+  const before = settings();
+  const keep = Object.fromEntries(SECRET_KEYS.map((k) => [k, before[k]]));
   await wipe();
   for (const s of STORES) if (Array.isArray(data[s]) && data[s].length) await putMany(s, data[s]);
-  if (Object.values(keep).some(Boolean)) await saveSettings(keep);
+  // keys stay on this device: put them back into whatever chain the backup brought (or keep the current chain)
+  const after = settings();
+  const base = after.chain.length ? after.chain : before.chain;
+  const chain = base.map((e) => ({ ...e, key: before.chain.find((b) => b.id === e.id)?.key || e.key || '' }));
+  if (Object.values(keep).some(Boolean) || chain.some((e) => e.key)) await saveSettings({ ...keep, chain });
   await flush();
 }
 

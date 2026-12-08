@@ -8,7 +8,7 @@ Open it at the GitHub Pages address of this repository and install it on your ph
 (Safari → Share → Add to Home Screen) or computer (Chrome/Edge install icon, Safari → File → Add to Dock).
 
 * Data lives on each device and syncs through your own Supabase project when you sign in (`js/config.js`).
-* AI runs on a key you enter once per device in Settings: a free Gemini key (aistudio.google.com), a free Groq or OpenRouter key, or a paid Claude key. Keys stay on the device. Loading web pages needs a Claude key; otherwise paste the text.
+* AI runs on keys you enter once per device in Settings. Add several free AIs (Gemini, Groq, OpenRouter, Cerebras or any OpenAI-compatible service) as a list. They are tried from top to bottom, and the app moves to the next one when a free limit is used up, a service is busy or a key is rejected. An AI that just failed is skipped for a few minutes. A paid Claude key also works. Keys stay on the device, never in backups or sync (the order of the list does sync). Screenshots go to Gemini first. Loading a link uses Gemini's URL context tool or a Claude key; otherwise paste the text.
 * AI answers are checked before they are saved (quality.js). When a card or question breaks a rule, the problems go back to the AI once for a fix, so small free models still write good cards.
 
 ## Exam profile
@@ -21,7 +21,7 @@ written from the official practice assessment.
 ## Tests
 
 * `node --test tests/*.test.mjs` runs the logic tests.
-* `python3 tests/e2e_providers.py` checks Gemini, Groq/OpenRouter, the fix-up round and that keys stay on the device.
+* `python3 tests/e2e_providers.py` checks the chain (Gemini, Groq, switching on limits, resting, screenshots), loading a link with Gemini, the fix-up round and that keys stay on the device.
 * `python3 tests/e2e.py` opens the app in headless Chromium with a faked Claude API and walks through the profile, the daily session, the mock exam and the card editor (needs Playwright with Chromium).
 
 This repository is the source of the app: there is no build step, the files are served as they are.

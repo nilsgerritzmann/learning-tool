@@ -22,7 +22,7 @@ async function boot() {
   await store.init();
   store.onStatus(renderStatus);
   if (isWeb()) {
-    platform.webFetch = () => !!settings().claudeKey;
+    platform.webFetch = () => !!AI.pageReader();
     let wasIn = null;
     onSync(() => {
       renderStatus(store.status);
@@ -544,7 +544,7 @@ function editTopicModal(t, { openProfile = false } = {}) {
     if (!raw && !images.length) return toast('Paste a sample exam, a summary or a link first.', { type: 'error' });
     const lines = raw.split('\n').map((l) => l.trim()).filter(Boolean);
     const links = lines.length && lines.length <= 6 && lines.every((l) => /^https?:\/\/\S+$/i.test(l)) ? lines : [];
-    if (links.length && !canFetchPages()) return toast(isWeb() ? 'Loading pages needs a Claude API key. Paste the text instead.' : 'Loading pages is not available here. Paste the text instead.', { type: 'error', ms: 7000 });
+    if (links.length && !canFetchPages()) return toast(isWeb() ? 'Loading pages needs a Gemini key or a Claude API key in Settings. Paste the text instead.' : 'Loading pages is not available here. Paste the text instead.', { type: 'error', ms: 7000 });
     busy(btn, true, links.length ? 'Loading…' : 'Reading…');
     try {
       let text = raw;
@@ -764,7 +764,7 @@ function openAdd({ conceptId = '', url = '' } = {}) {
   };
   const isUrl = (v) => /^https?:\/\/\S+$/i.test((v || '').trim());
   const loadLink = async (link) => {
-    if (!canFetchPages()) { toast(isWeb() ? 'Loading pages needs a Claude API key. Copy the page text in instead.' : 'Loading pages is not available here. Copy the text in instead.', { type: 'error', ms: 7000 }); return false; }
+    if (!canFetchPages()) { toast(isWeb() ? 'Loading pages needs a Gemini key or a Claude API key in Settings. Copy the page text in instead.' : 'Loading pages is not available here. Copy the text in instead.', { type: 'error', ms: 7000 }); return false; }
     const ta = $('#add-text', box);
     const src = $('#add-source', box);
     src.innerHTML = '<span class="spin"></span> Loading the page…';
@@ -1349,8 +1349,7 @@ function renderSettings() {
       <h3>AI provider</h3>
       <div class="seg">
         ${isArtifact() ? `<label><input type="radio" name="provider" value="builtin" ${s.provider === 'builtin' ? 'checked' : ''} ${platform.sample ? '' : 'disabled'}> Claude (your account)</label>` : `
-        <label><input type="radio" name="provider" value="gemini" ${s.provider === 'gemini' ? 'checked' : ''}> Gemini (free key)</label>
-        <label><input type="radio" name="provider" value="oai" ${s.provider === 'oai' ? 'checked' : ''}> Groq, OpenRouter or other</label>
+        <label><input type="radio" name="provider" value="free" ${s.provider === 'free' ? 'checked' : ''}> Free AIs (Gemini, Groq, …)</label>
         <label><input type="radio" name="provider" value="claude" ${s.provider === 'claude' ? 'checked' : ''}> Claude API (paid)</label>
         ${isWeb() ? '' : `<label><input type="radio" name="provider" value="ollama" ${s.provider === 'ollama' ? 'checked' : ''}> Local model (Ollama)</label>`}`}
         <label><input type="radio" name="provider" value="none" ${s.provider === 'none' ? 'checked' : ''}> No AI</label>
@@ -1360,18 +1359,10 @@ function renderSettings() {
         <label>API key <input name="claudeKey" type="password" value="${esc(s.claudeKey)}" placeholder="sk-ant-…" autocomplete="off"><span class="hint">Stored only on this device. Never synced and never included in backups. Get one at console.anthropic.com${isWeb() ? ' and enter it once on each device' : ''}.</span></label>
         <label>Model <input name="claudeModel" value="${esc(s.claudeModel)}"><span class="hint">e.g. claude-sonnet-5-5 (good balance) or claude-haiku-5-5 (cheaper, faster)</span></label>
       </div>
-      <div class="prov prov-gemini">
-        <label>Gemini key <input name="geminiKey" type="password" value="${esc(s.geminiKey)}" placeholder="AIza…" autocomplete="off"><span class="hint">Free at <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>. The free tier has a daily limit. Stored only on this device, never synced and never in backups.</span></label>
-        <label>Model <input name="geminiModel" value="${esc(s.geminiModel)}"><span class="hint">gemini-flash-latest is a good default. gemini-flash-lite-latest is faster and often has a higher free limit. Reads screenshots.</span></label>
-      </div>
-      <div class="prov prov-oai">
-        <label>Service <select name="oaiPreset">${Object.entries(AI.OAI_PRESETS).map(([k, v]) => `<option value="${k}" ${s.oaiPreset === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select></label>
-        <label>API key <input name="oaiKey" type="password" value="${esc(s.oaiKey)}" autocomplete="off"><span class="hint" id="oai-hint"></span></label>
-        <div class="grid2">
-          <label>Address <input name="oaiBase" value="${esc(s.oaiBase)}" placeholder="https://…/v1"></label>
-          <label>Model <input name="oaiModel" value="${esc(s.oaiModel)}"></label>
-        </div>
-        <span class="hint">Free models are fine for cards. Most of them cannot read screenshots, so paste text instead.</span>
+      <div class="prov prov-free">
+        <p class="sub">Add one or more free AIs. They are tried from top to bottom, and the app moves on to the next one when a free limit is used up or a service is busy. Keys stay on this device. They are never synced and never in backups.</p>
+        <div id="chain"></div>
+        <div class="row gap wrap top-gap"><select id="chain-add"></select><button type="button" class="btn small" id="chain-add-btn">Add AI</button></div>
       </div>
       <div class="prov prov-ollama">
         <label>Model <input name="ollamaModel" value="${esc(s.ollamaModel)}"><span class="hint">Any model you pulled with Ollama, e.g. llama3.1. For screenshots use a vision model such as llava. Needs the local helper.</span></label>
@@ -1394,32 +1385,71 @@ function renderSettings() {
     </section>`;
   const form = $('#sf');
   const syncProv = () => { const v = form.provider.value; $$('.prov').forEach((el) => (el.hidden = !el.classList.contains(`prov-${v}`))); };
-  const oaiHint = () => {
-    const el = $('#oai-hint'); if (!el) return;
-    const p = AI.OAI_PRESETS[form.oaiPreset.value];
-    el.innerHTML = `${p?.keyUrl ? `Free key at <a href="${p.keyUrl}" target="_blank" rel="noopener">${esc(new URL(p.keyUrl).host)}</a>. ` : ''}Stored only on this device, never synced and never in backups.`;
+  // ---- the chain of free AIs ----
+  const chain = s.chain.map((e) => ({ ...e }));
+  const chainEl = $('#chain');
+  const addEl = $('#chain-add');
+  const drawChain = () => {
+    if (!chainEl) return;
+    chainEl.innerHTML = chain.length ? chain.map((e, i) => {
+      const p = AI.presetOf(e);
+      return `<div class="chain-row" data-i="${i}">
+        <div class="row gap wrap">
+          <b class="chain-name">${i + 1}. ${esc(p.label)}</b>
+          <label class="inline"><input type="checkbox" data-f="on" ${e.on !== false ? 'checked' : ''}> on</label>
+          <span class="grow"></span>
+          <button type="button" class="btn small ghost" data-act="up" ${i === 0 ? 'disabled' : ''} title="Try earlier">↑</button>
+          <button type="button" class="btn small ghost" data-act="down" ${i === chain.length - 1 ? 'disabled' : ''} title="Try later">↓</button>
+          <button type="button" class="btn small ghost danger" data-act="del" title="Remove">Remove</button>
+        </div>
+        <label>API key <input type="password" data-f="key" value="${esc(e.key)}" autocomplete="off" placeholder="${p.kind === 'gemini' ? 'AIza…' : ''}"></label>
+        <div class="grid2">
+          ${p.kind === 'gemini' ? '' : `<label>Address <input data-f="base" value="${esc(e.base)}" placeholder="https://…/v1"></label>`}
+          <label>Model <input data-f="model" value="${esc(e.model)}"></label>
+        </div>
+        <span class="hint">${p.keyUrl ? `Free key at <a href="${p.keyUrl}" target="_blank" rel="noopener">${esc(new URL(p.keyUrl).host)}</a>. ` : ''}${esc(p.note || '')}</span>
+      </div>`;
+    }).join('') : '<p class="sub">No free AI yet. Add Gemini first, it also reads screenshots and links.</p>';
   };
-  form.addEventListener('change', (e) => {
-    syncProv();
-    if (e.target.name === 'oaiPreset') {
-      const p = AI.OAI_PRESETS[e.target.value];
-      if (p.base) { form.oaiBase.value = p.base; form.oaiModel.value = p.model; }
-      oaiHint();
-    }
+  if (addEl) addEl.innerHTML = Object.entries(AI.PRESETS).map(([k, v]) => `<option value="${k}">${esc(v.label)}</option>`).join('');
+  $('#chain-add-btn')?.addEventListener('click', () => {
+    const k = addEl.value, p = AI.PRESETS[k];
+    chain.push({ id: `e${Math.random().toString(36).slice(2, 8)}`, preset: k, key: '', base: p.base, model: p.model, on: true });
+    drawChain();
   });
-  syncProv(); oaiHint();
+  chainEl?.addEventListener('input', (e) => {
+    const f = e.target.dataset?.f; const row = e.target.closest('.chain-row'); if (!f || !row) return;
+    const item = chain[Number(row.dataset.i)];
+    item[f] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+  });
+  chainEl?.addEventListener('click', (e) => {
+    const act = e.target.dataset?.act; const row = e.target.closest('.chain-row'); if (!act || !row) return;
+    const i = Number(row.dataset.i);
+    if (act === 'del') chain.splice(i, 1);
+    else { const j = act === 'up' ? i - 1 : i + 1; if (j >= 0 && j < chain.length) [chain[i], chain[j]] = [chain[j], chain[i]]; }
+    drawChain();
+  });
+  form.addEventListener('change', syncProv);
+  syncProv(); drawChain();
   const collect = () => {
     const f = Object.fromEntries(new FormData(form));
     const out = { ...f, dailyMaxMinutes: Number(f.dailyMaxMinutes), targetRetention: Number(f.targetRetention), masteryThreshold: Number(f.masteryThreshold) };
-    for (const k of ['claudeKey', 'geminiKey', 'oaiKey', 'oaiBase', 'oaiModel', 'geminiModel']) if (k in f) out[k] = (f[k] || '').trim();
+    if ('claudeKey' in f) out.claudeKey = (f.claudeKey || '').trim();
+    out.chain = chain.map((e) => ({ ...e, key: String(e.key || '').trim(), base: String(e.base || '').trim(), model: String(e.model || '').trim() }));
+    out.geminiKey = ''; out.oaiKey = ''; // the chain replaces the two single keys of older versions
     return out;
   };
   form.onsubmit = async (e) => { e.preventDefault(); await saveSettings(collect()); toast('Settings saved', { type: 'ok' }); renderNav('settings'); };
   $('#test').onclick = async (e) => {
     await saveSettings(collect()); renderNav('settings');
     busy(e.target, true, 'Testing…');
-    try { const out = await AI.testConnection(); $('#test-out').textContent = `Works. Answer: "${out.slice(0, 40)}"`; }
-    catch (err) { $('#test-out').textContent = err.message; }
+    try {
+      if (form.provider.value === 'free') {
+        AI.forgetRests();
+        const rows = await AI.testChain();
+        $('#test-out').innerHTML = rows.length ? rows.map((r) => `<div><b>${esc(r.label)}</b> ${r.ok ? 'works.' : esc(r.error)}</div>`).join('') : 'Add a free AI and its key first.';
+      } else { const out = await AI.testConnection(); $('#test-out').textContent = `Works. Answer: "${out.slice(0, 40)}"`; }
+    } catch (err) { $('#test-out').textContent = err.message; }
     busy(e.target, false);
   };
   $('#export').onclick = async () => {
