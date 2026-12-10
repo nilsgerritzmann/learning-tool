@@ -835,3 +835,8 @@ select.quiet { padding-right: 22px; background-position: right 4px center; }
 .progress span { transition: width .45s cubic-bezier(.2, .8, .3, 1); }
 .segmented button, .pill-toggle button { transition: background-color .15s, color .15s, box-shadow .15s; }
 @media (prefers-reduced-motion: reduce) { #modal, #modal .modal-card, #modal-out, .toast, .fab, .study-card.enter, .answer, .feedback { animation: none !important; transition: none !important; } }
+
+/* New topic dialog */
+#nt-name { font: 600 20px var(--font); padding: 14px 16px; }
+.nt-date { display: inline-flex; flex-direction: row; align-items: center; gap: 10px; color: var(--muted); font-size: 14px; margin: 0; }
+.nt-date input { width: auto; border: 0; background: var(--bg); padding: 7px 10px; font-size: 14px; border-radius: 10px; }

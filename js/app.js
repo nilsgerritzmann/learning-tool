@@ -62,6 +62,7 @@ async function boot() {
   setupDesktop();
   document.addEventListener('keydown', globalKeys);
   $('#capture-btn').onclick = () => openAdd();
+  document.addEventListener('click', (e) => { const l = e.target.closest?.('a[href="#new"]'); if (l && !l.hasAttribute('data-page') && !e.metaKey && !e.ctrlKey) { e.preventDefault(); openNewTopic(); } });
   route();
   let t = null;
   Q.onQueue(() => {
@@ -142,8 +143,9 @@ function renderNav(name, id) {
 }
 
 function globalKeys(e) {
+  if ($('#modal') && e.key === 'Escape') { closeModal(); return; }
   if (e.target.closest('input, textarea, select, [contenteditable]')) return;
-  if ($('#modal')) { if (e.key === 'Escape') closeModal(); return; }
+  if ($('#modal')) return;
   if (session) return studyKeys(e);
   if (quiz) return examKeys(e);
   if (e.key === 'c' && !e.metaKey && !e.ctrlKey) { e.preventDefault(); openAdd(name0()); }
@@ -378,6 +380,31 @@ const BUCKETS = [
 // Kept between renders so leaving the page does not throw away what was read.
 let draft = null;
 const newDraft = () => ({ name: '', deadline: '', files: [], outline: null, reading: '' });
+
+/** New topic as a dialog, same size as the add dialog. Documents stay a second step on their own page. */
+function openNewTopic() {
+  const hasPl = all('topics').some((t) => t.name === 'PL-300 Power BI Data Analyst');
+  const box = modal(`<div class="add-sheet">
+    <div class="row between"><h2>New topic</h2><button class="icon" id="nt-close" title="Close">✕</button></div>
+    <input id="nt-name" name="name" placeholder="Name, for example Managerial Accounting" autocomplete="off" autofocus>
+    <div class="add-bar"><label class="nt-date">Exam date <input type="date" id="nt-date" aria-label="Exam date"></label></div>
+    <div class="row between gap add-actions">
+      <span class="row gap"><a href="#new" data-page class="linkish muted" id="nt-docs">From documents</a>${hasPl ? '' : '<button type="button" class="linkish muted" id="nt-pl">PL-300 template</button>'}</span>
+      <button class="btn primary" id="nt-go">Create topic</button>
+    </div></div>`, { wide: true });
+  const go_ = async () => {
+    const name = $('#nt-name', box).value.trim();
+    if (!name) { $('#nt-name', box).focus(); return toast('Give the topic a name first.'); }
+    const t = await M.createTopicFromOutline({ name, goal: '', deadline: $('#nt-date', box).value || '', outline: '' });
+    closeModal(); go(`#topic-${t.id}`);
+  };
+  $('#nt-go', box).onclick = go_;
+  $('#nt-name', box).onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); go_(); } };
+  $('#nt-close', box).onclick = closeModal;
+  $('#nt-docs', box).onclick = () => closeModal();
+  const pl = $('#nt-pl', box);
+  if (pl) pl.onclick = async () => { const t = await M.createPl300Topic(''); closeModal(); toast('PL-300 topic created. Set the exam date in the topic settings.'); go(`#topic-${t.id}`); };
+}
 
 function renderNewTopic() {
   if (!draft) draft = newDraft();
