@@ -60,9 +60,10 @@ export const cardsOfConcept = (id) => all('cards').filter((c) => c.conceptId ===
 // as the card's memory gets more stable through spaced reviews.
 export const MASTERY_HORIZON_DAYS = 7;
 
-/** Mastery of one leaf concept: average predicted recall of its active cards in 7 days (unseen = 0). */
+/** Mastery of one leaf concept: average predicted recall of its active cards and questions in 7 days (unseen = 0). */
 export function conceptMastery(conceptId, now = new Date()) {
-  const cards = activeCards((c) => c.conceptId === conceptId);
+  // flashcards and quiz questions both count: a module learned only with questions is not "without cards"
+  const cards = all('cards').filter((c) => c.conceptId === conceptId && c.status === 'active');
   if (!cards.length) return { value: 0, cards: 0, seen: 0, mastered: false, empty: true };
   const at = new Date(now.getTime() + MASTERY_HORIZON_DAYS * DAY);
   const values = cards.map((c) => recall(c.srs, at));
@@ -132,8 +133,10 @@ export function topicPlan(topic, now = new Date()) {
   const { secNew, secReview } = measuredSeconds();
   // Concepts without cards will still need cards. Estimate them from the concepts that have some (default 6).
   const ls = leaves(topic.id);
+  // a module counts as started with flashcards or with quiz questions; the per-module estimate comes from flashcard modules only
+  const started = new Set(all('cards').filter((c) => c.topicId === topic.id && c.status !== 'suspended').map((c) => c.conceptId));
   const withCards = ls.filter((l) => cards.some((c) => c.conceptId === l.id && c.status !== 'suspended'));
-  const missing = ls.filter((l) => !withCards.includes(l));
+  const missing = ls.filter((l) => !started.has(l.id));
   const measured = withCards.length >= 3 ? cards.filter((c) => c.status !== 'suspended').length / withCards.length : null;
   // without history: about one card per unit of a module, at least 2
   const guess = (l) => Math.max(2, l.units?.length || 0);
@@ -180,7 +183,7 @@ export function scenarioReady(conceptId) {
 
 export const NEW_SCENARIOS_PER_DAY = 5;
 
-/** Scenario questions for today's session: due ones, plus a few new ones of ready concepts and every question you got wrong in a module quiz (retry). */
+/** Questions for today's session: due ones, every new question written from a module, and a few new scenario questions of ready concepts. */
 export function scenarioQueue(topic, now = new Date()) {
   const eod = endOfDay(now).getTime();
   const qs = all('cards').filter((c) => c.topicId === topic.id && c.status === 'active' && isQuiz(c));
@@ -189,10 +192,12 @@ export function scenarioQueue(topic, now = new Date()) {
   const qIds = new Set(qs.map((c) => c.id));
   const introduced = all('reviews').filter((r) => qIds.has(r.cardId) && r.wasNew && new Date(r.at).getTime() >= t0).length;
   const ready = new Map();
-  const fresh = qs.filter((c) => isNew(c) && (c.retry || (ready.has(c.conceptId) ? ready.get(c.conceptId) : ready.set(c.conceptId, scenarioReady(c.conceptId)).get(c.conceptId))))
+  // questions written from a module you read are your main way of learning it: all of them come, no daily cap
+  const fromModule = qs.filter((c) => isNew(c) && c.fromModule).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const fresh = qs.filter((c) => isNew(c) && !c.fromModule && (c.retry || (ready.has(c.conceptId) ? ready.get(c.conceptId) : ready.set(c.conceptId, scenarioReady(c.conceptId)).get(c.conceptId))))
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
     .slice(0, Math.max(0, NEW_SCENARIOS_PER_DAY - introduced));
-  return [...due, ...fresh].map((c) => c.id);
+  return [...due, ...fromModule, ...fresh].map((c) => c.id);
 }
 
 /** Concepts that are ready for scenario questions but have fewer than `min` of them. */

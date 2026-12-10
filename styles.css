@@ -702,8 +702,13 @@ body.focus #view { max-width: 820px; margin: 0 auto; padding-top: 20px; }
 }
 .rv-row textarea { resize: none; overflow: hidden; }
 
-/* Quiz me (in the add sheet) */
-.quiz-run { display: flex; flex-direction: column; gap: 14px; }
-.quiz-run h3 { margin: 0; }
-.quiz-run .question { font-size: 17px; line-height: 1.5; }
+/* Add sheet: quiz questions or flashcards */
+.mode-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.mode-tiles label { position: relative; cursor: pointer; border: 1px solid var(--line2); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; background: var(--panel); color: var(--text); font-weight: 400; }
+.mode-tiles label:has(input:checked) { border: 2px solid var(--accent); background: var(--accent-soft); padding: 11px 13px; }
+.mode-tiles label:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mode-tiles input { position: absolute; opacity: 0; pointer-events: none; }
+.mode-tiles b { font-family: var(--display); font-size: 16px; }
+.mode-tiles .dt-hint { font-size: 13px; color: var(--text2); line-height: 1.4; }
+@media (max-width: 560px) { .mode-tiles label { padding: 10px; align-items: center; text-align: center; } .mode-tiles label:has(input:checked) { padding: 9px; } .mode-tiles b { font-size: 15px; } .add-actions .btn.primary { flex: 1; } }
 .app-version { font-size: 12px; color: var(--text2); margin-top: 6px; }

@@ -246,7 +246,8 @@ export async function addQuizQuestions(topicId, questions) {
     ...(q.correctSet ? { correctSet: q.correctSet } : {}),
     ...(q.beyond ? { beyond: true } : {}),
     ...(q.retry ? { retry: true } : {}),
-    sourceIds: [], status: 'active', origin: 'ai', srs: newSrs(), createdAt: now(),
+    ...(q.fromModule ? { fromModule: true } : {}),
+    sourceIds: q.sourceIds || [], status: 'active', origin: 'ai', srs: newSrs(), createdAt: now(),
   }));
   await putMany('cards', rows);
   return rows;

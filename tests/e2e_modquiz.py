@@ -1,4 +1,4 @@
-"""Browser test of "Quiz me": paste a module, get 7 questions, answer them, wrong ones come back later.
+"""Browser test of quiz questions from a module: paste a link, 7 questions go into the deck and run as a study session.
 Run: python3 tests/e2e_modquiz.py   (needs playwright with chromium)
 """
 import json, subprocess, sys, time, os, signal
@@ -60,65 +60,88 @@ def main():
               const M = await import('./js/model.js');
               const t = await M.createTopic({ name: 'PL-300', goal: 'Pass PL-300' });
               const c = await M.addConcept(t.id, null, 'Resolve data import errors');
-              return { t: t.id, c: c.id };
+              const c2 = await M.addConcept(t.id, null, 'Choose a storage mode');
+              return { t: t.id, c: c.id, c2: c2.id };
             }""")
             page.goto(BASE + '#today')
             page.wait_for_selector('#capture-btn')
             page.click('#capture-btn')
             page.wait_for_selector('#add-text')
+            check(page.is_checked('input[name=add-mode][value=quiz]'), 'the add sheet opens on quiz questions')
+            check(page.query_selector('input[name=depth]') is None, 'no depth choice in quiz mode')
             page.select_option('#add-concept', ids['c'])
             page.fill('#add-text', 'https://learn.microsoft.com/en-us/training/modules/get-data/9-import-errors')
+            # switching to flashcards and back keeps what was pasted
+            page.click('.mode-tiles label:has-text("Flashcards")')
+            page.wait_for_selector('#make-many')
+            check(page.query_selector('input[name=depth]') is not None, 'flashcards mode shows the depth choice')
+            check('9-import-errors' in page.input_value('#add-text'), 'the pasted link survives switching mode')
+            page.click('.mode-tiles label:has-text("Quiz questions")')
+            page.wait_for_selector('#quiz-me')
             calls.clear()
             page.click('#quiz-me')
-            page.wait_for_selector('.quiz-run .mc')
+            page.wait_for_selector('.study-card .mc')
             sent = calls[0]
             check('exactly 7 questions' in sent['user'] and '"beyond"' in sent['user'], 'prompt asks for 7 questions with the beyond ones')
-            check('Resolve data import errors' in sent['user'] and 'split the query and merge' in sent['user'], 'prompt holds the module title and its text')
-            snip_title = ev("""async (cid) => '' """, ids['c'])
-            check(page.inner_text('.quiz-run').count('of 7') == 1, 'quiz shows 1 of 7')
+            check('Resolve data import errors' in sent['user'] and 'split the query and merge' in sent['user'], 'prompt holds the module title and the text loaded from the link')
+            saved = ev("""async (cid) => { const S = await import('./js/store.js'); return S.all('cards').filter((c) => c.conceptId === cid).map((c) => ({ type: c.type, mod: !!c.fromModule, beyond: !!c.beyond, src: (c.sourceIds || []).length })); }""", ids['c'])
+            check(len(saved) == 7 and all(c['type'] == 'mc' and c['mod'] and c['src'] == 1 for c in saved), 'all 7 questions go into the deck, linked to the module text')
+            check(sum(c['beyond'] for c in saved) == 2, 'the 2 beyond questions keep their flag')
+            check('Quiz · Resolve data import errors' in page.inner_text('.study-top') and '1 of 7' in page.inner_text('.study-top'), 'the quiz runs as a study session labelled with the module')
 
-            def pick_text(prefix):
-                for b in page.query_selector_all('[data-q-opt]'):
-                    if b.inner_text().strip().endswith(prefix) or prefix in b.inner_text():
-                        b.click()
-
-            wrong_expected = []
-            for n in range(1, 8):
-                q = QS[n - 1]
-                page.wait_for_selector(f'.quiz-run .question:has-text("Q{n}:")')
-                if n in (4, 6):  # answer these two wrong
-                    wrong_expected.append(n)
-                    page.click('[data-q-opt]:has-text("wrong-%d")' % n)
-                elif q['correct'] == [0, 3]:
-                    page.click(f'[data-q-opt]:has-text("right-{n}-a")')
-                    page.click(f'[data-q-opt]:has-text("right-{n}-d")')
+            wrong = {4, 6}
+            seen = set()
+            for _ in range(20):
+                page.wait_for_selector('.study-card .mc, .study-done')
+                if page.query_selector('.study-done'):
+                    break
+                n = int(page.inner_text('.study-card .question').split(':')[0].strip()[1:])
+                first = n not in seen
+                seen.add(n)
+                if n == 6 and first:
+                    check('Beyond the module' in page.inner_text('.study-card'), 'beyond question carries its chip in the session')
+                if n in wrong and first:
+                    page.click('[data-opt]:has-text("wrong-%d")' % n)
+                elif n == 3:
+                    page.click(f'[data-opt]:has-text("right-{n}-a")')
+                    page.click(f'[data-opt]:has-text("right-{n}-d")')
+                    page.click('#check')
                 else:
-                    page.click(f'[data-q-opt]:has-text("right-{n}")')
-                if n == 6:
-                    check(page.query_selector('.quiz-run .chip.yellow') is not None, 'beyond question carries a "Beyond the module" chip')
-                page.click('#q-next')  # check
-                page.wait_for_selector('.quiz-run .feedback')
-                if n == 4:
-                    check('Not quite' in page.inner_text('.quiz-run .feedback'), 'wrong answer is marked as wrong')
+                    page.click(f'[data-opt]:has-text("right-{n}")')
+                page.wait_for_selector('.feedback')
                 if n == 1:
-                    check('Correct' in page.inner_text('.quiz-run .feedback'), 'right answer is marked as right')
-                page.click('#q-next')  # next / result
-            page.wait_for_selector('#q-done')
-            res = page.inner_text('.quiz-run')
-            check('5 of 7 right' in res, 'result shows 5 of 7 right')
-            check('2 questions you got wrong will come back' in res, 'result says the 2 wrong ones come back')
-            saved = ev("""async (cid) => { const S = await import('./js/store.js'); return S.all('cards').filter((c) => c.conceptId === cid).map((c) => ({ type: c.type, retry: !!c.retry, beyond: !!c.beyond, front: c.front.slice(0, 3) })); }""", ids['c'])
-            check(len(saved) == 2 and all(c['retry'] and c['type'] == 'mc' for c in saved), 'only the 2 wrong questions are saved, flagged retry')
-            check(sorted(c['front'] for c in saved) == ['Q4:', 'Q6:'], 'the saved ones are the wrong ones')
-            check(any(c['beyond'] for c in saved), 'the beyond flag is kept')
-            snips = ev("""async (cid) => { const S = await import('./js/store.js'); return S.all('snippets').filter((s) => s.conceptId === cid).length; }""", ids['c'])
-            check(snips == 1, 'the module text is stored as material')
-            st = ev("""async (cid) => { const S = await import('./js/store.js'); const s = S.all('snippets').find((x) => x.conceptId === cid); return { title: s.title, url: s.url, kind: s.kind }; }""", ids['c'])
-            check(st['title'] == 'Resolve data import errors' and st['kind'] == 'link', 'a pasted link is loaded with the free reader, no AI key needed')
-            queue = ev("""async (tid) => { const S = await import('./js/store.js'); const P = await import('./js/plan.js'); return P.buildQueue(S.get('topics', tid)).length; }""", ids['t'])
-            check(queue == 2, 'both wrong questions are in the daily session although the module has no knowledge cards')
-            page.click('#q-done')
+                    check('Correct' in page.inner_text('.feedback'), 'right answer is marked as right')
+                if n == 4 and first:
+                    check('Not quite' in page.inner_text('.feedback'), 'wrong answer is marked as wrong')
+                page.click('#continue')
+                page.wait_for_selector('.feedback', state='detached')
+            check(seen == set(range(1, 8)), 'all 7 questions were asked')
+            page.wait_for_selector('.study-done')
+            check(True, 'the session ends after the questions')
+            st = ev("""async (a) => { const S = await import('./js/store.js'); const P = await import('./js/plan.js');
+              const reviews = S.all('reviews').filter((r) => r.conceptId === a.c);
+              const m = P.conceptMastery(a.c);
+              return { reviews: reviews.length, again: reviews.filter((r) => r.grade === 1).length, empty: m.empty, seen: m.seen,
+                       missing: P.topicPlan(S.get('topics', a.t)).missingConcepts }; }""", ids)
+            check(st['reviews'] == 9 and st['again'] == 2, 'every answer is saved as a review (2 wrong, then right)')
+            check(not st['empty'] and st['seen'] == 7, 'the module counts in mastery with questions only')
+            check(st['missing'] == 1, 'a module with only questions is not counted as missing in the plan (only the untouched one is)')
+            snips = ev("""async (cid) => { const S = await import('./js/store.js'); return S.all('snippets').filter((s) => s.conceptId === cid).map((s) => ({ title: s.title, kind: s.kind })); }""", ids['c'])
+            check(len(snips) == 1 and snips[0]['title'] == 'Resolve data import errors' and snips[0]['kind'] == 'link', 'the module text is kept as material, loaded with the free reader')
+
+            # "Only add to deck": saves without starting
+            page.goto(BASE + '#today')
+            page.wait_for_selector('#capture-btn')
+            page.click('#capture-btn')
+            page.wait_for_selector('#quiz-save')
+            page.select_option('#add-concept', ids['c2'])
+            page.fill('#add-text', 'Some other module text about storage modes, Import and DirectQuery, long enough to count as material for a quiz.')
+            page.click('#quiz-save')
             page.wait_for_selector('.add-sheet', state='detached')
+            n2 = ev("""async (cid) => { const S = await import('./js/store.js'); return S.all('cards').filter((c) => c.conceptId === cid && c.fromModule).length; }""", ids['c2'])
+            check(n2 == 7 and '#study' not in page.url, 'Only add to deck saves the questions without starting a quiz')
+            q = ev("""async (a) => { const S = await import('./js/store.js'); const P = await import('./js/plan.js'); const ids = P.buildQueue(S.get('topics', a.t)); return ids.filter((id) => S.get('cards', id).conceptId === a.c2).length; }""", ids)
+            check(q >= 1, 'saved questions show up in the daily session')
             check(not errors, 'no console or page errors' + (': ' + '; '.join(errors[:3]) if errors else ''))
             browser.close()
     finally:
