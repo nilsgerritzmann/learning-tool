@@ -50,6 +50,7 @@ def main():
             page.on('console', lambda m: errors.append(m.text) if m.type == 'error' and 'Failed to load resource' not in m.text and 'supabase' not in m.text.lower() else None)
             page.route('https://api.anthropic.com/**', lambda r: r.fulfill(status=204, headers={'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*'}) if r.request.method == 'OPTIONS' else fake_claude(r))
             page.route('**/*supabase.co/**', lambda r: r.abort())
+            page.route('https://r.jina.ai/**', lambda r: r.fulfill(status=200, content_type='text/plain', headers={'access-control-allow-origin': '*', 'access-control-allow-headers': '*'}, body='Title: Resolve data import errors - Training\n\nURL Source: x\n\nMarkdown Content:\nQuery timeout expired means you pulled too much data. Pull fewer columns or rows from a single table, or split the query and merge it in Power Query.'))
             page.goto(BASE)
             page.wait_for_selector('#view')
             time.sleep(0.8)
@@ -66,13 +67,14 @@ def main():
             page.click('#capture-btn')
             page.wait_for_selector('#add-text')
             page.select_option('#add-concept', ids['c'])
-            page.fill('#add-text', 'Query timeout expired means you pulled too much data. Pull fewer columns or rows.')
+            page.fill('#add-text', 'https://learn.microsoft.com/en-us/training/modules/get-data/9-import-errors')
             calls.clear()
             page.click('#quiz-me')
             page.wait_for_selector('.quiz-run .mc')
             sent = calls[0]
             check('exactly 7 questions' in sent['user'] and '"beyond"' in sent['user'], 'prompt asks for 7 questions with the beyond ones')
-            check('Resolve data import errors' in sent['user'] and 'Query timeout expired' in sent['user'], 'prompt holds the module title and its text')
+            check('Resolve data import errors' in sent['user'] and 'split the query and merge' in sent['user'], 'prompt holds the module title and its text')
+            snip_title = ev("""async (cid) => '' """, ids['c'])
             check(page.inner_text('.quiz-run').count('of 7') == 1, 'quiz shows 1 of 7')
 
             def pick_text(prefix):
@@ -111,6 +113,8 @@ def main():
             check(any(c['beyond'] for c in saved), 'the beyond flag is kept')
             snips = ev("""async (cid) => { const S = await import('./js/store.js'); return S.all('snippets').filter((s) => s.conceptId === cid).length; }""", ids['c'])
             check(snips == 1, 'the module text is stored as material')
+            st = ev("""async (cid) => { const S = await import('./js/store.js'); const s = S.all('snippets').find((x) => x.conceptId === cid); return { title: s.title, url: s.url, kind: s.kind }; }""", ids['c'])
+            check(st['title'] == 'Resolve data import errors' and st['kind'] == 'link', 'a pasted link is loaded with the free reader, no AI key needed')
             queue = ev("""async (tid) => { const S = await import('./js/store.js'); const P = await import('./js/plan.js'); return P.buildQueue(S.get('topics', tid)).length; }""", ids['t'])
             check(queue == 2, 'both wrong questions are in the daily session although the module has no knowledge cards')
             page.click('#q-done')

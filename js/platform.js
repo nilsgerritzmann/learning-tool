@@ -43,9 +43,22 @@ export const isArtifact = () => platform.env === 'artifact';
 export const isWeb = () => platform.env === 'web';
 export const canFetchPages = () => {
   if (isArtifact()) return !!platform.mcp;
-  if (isWeb()) return !!platform.webFetch?.();
+  if (isWeb()) return true; // the free reader needs no key; Gemini or Claude are the fallback
   return platform.helperOnline;
 };
+
+/** Read a public page with the free Jina Reader (no key, allows calls from a web app). Returns { title, text } or throws. */
+export async function fetchPageViaReader(url) {
+  const res = await fetch('https://r.jina.ai/' + url, { headers: { 'X-Target-Selector': 'main', 'X-Retain-Images': 'none' } });
+  const raw = await res.text();
+  if (!res.ok) throw new Error(`Reader error ${res.status}`);
+  if (/^Warning: Target URL returned error/m.test(raw)) throw new Error('The page was not found.');
+  const title = (raw.match(/^Title:\s*(.*)$/m) || [])[1] || '';
+  const body = raw.includes('Markdown Content:') ? raw.slice(raw.indexOf('Markdown Content:') + 17) : raw;
+  const text = body.trim();
+  if (text.length < 120) throw new Error('The page had no readable text.');
+  return { title: title.replace(/ - Training$/, '').trim(), text };
+}
 
 /** Data URL or URL → Blob. */
 export async function toBlob(src) {
@@ -102,9 +115,13 @@ const MCP_HELP = {
 /** Fetch a web page as readable text: { title, text, truncated }. */
 export async function fetchPage(url) {
   if (isWeb()) {
-    if (!platform.webFetch?.()) throw new Error('Loading pages needs a Gemini key or a Claude API key. Add one in Settings, or paste the text instead.');
-    const { fetchPageVia } = await import('./ai.js');
-    const page = await fetchPageVia(url);
+    let page;
+    try { page = await fetchPageViaReader(url); }
+    catch (readerErr) {
+      if (!platform.webFetch?.()) throw new Error(`The page could not be loaded (${readerErr.message}). Copy the text in instead.`);
+      const { fetchPageVia } = await import('./ai.js');
+      page = await fetchPageVia(url);
+    }
     const text = cleanPage(page.text).slice(0, 60000);
     return { url, title: page.title || url, text, truncated: page.text.length > 60000 };
   }
