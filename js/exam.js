@@ -39,6 +39,7 @@ export function normalizeQuestions(list, cards) {
       const set = [...new Set([].concat(q.correct ?? 0).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n < options.length))].sort((a, b) => a - b);
       const out = { conceptId: src.conceptId, front: String(q.question), options, correct: set[0] ?? 0, explanation: String(q.explanation || '') };
       if (set.length > 1 && set.length < options.length) out.correctSet = set;
+      if (q.beyond === true) out.beyond = true;
       return out;
     });
 }

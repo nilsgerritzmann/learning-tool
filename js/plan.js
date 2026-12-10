@@ -180,7 +180,7 @@ export function scenarioReady(conceptId) {
 
 export const NEW_SCENARIOS_PER_DAY = 5;
 
-/** Scenario questions for today's session: due ones, plus a few new ones of ready concepts. */
+/** Scenario questions for today's session: due ones, plus a few new ones of ready concepts and every question you got wrong in a module quiz (retry). */
 export function scenarioQueue(topic, now = new Date()) {
   const eod = endOfDay(now).getTime();
   const qs = all('cards').filter((c) => c.topicId === topic.id && c.status === 'active' && isQuiz(c));
@@ -189,7 +189,7 @@ export function scenarioQueue(topic, now = new Date()) {
   const qIds = new Set(qs.map((c) => c.id));
   const introduced = all('reviews').filter((r) => qIds.has(r.cardId) && r.wasNew && new Date(r.at).getTime() >= t0).length;
   const ready = new Map();
-  const fresh = qs.filter((c) => isNew(c) && (ready.has(c.conceptId) ? ready.get(c.conceptId) : ready.set(c.conceptId, scenarioReady(c.conceptId)).get(c.conceptId)))
+  const fresh = qs.filter((c) => isNew(c) && (c.retry || (ready.has(c.conceptId) ? ready.get(c.conceptId) : ready.set(c.conceptId, scenarioReady(c.conceptId)).get(c.conceptId))))
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
     .slice(0, Math.max(0, NEW_SCENARIOS_PER_DAY - introduced));
   return [...due, ...fresh].map((c) => c.id);

@@ -10,6 +10,7 @@ Open it at the GitHub Pages address of this repository and install it on your ph
 * A new topic starts from your documents. Drop lecture slides, past exams and a syllabus into the three fields on **New topic**. PDF, PowerPoint, Word, Markdown and text files are read in the browser (`js/files.js`, pdf.js for PDF, a small zip reader for Office), so uploading a whole lecture costs no AI. One call then reads only the structure (a syllabus in full, otherwise the section titles) and proposes a learning path, which you edit as plain text before the topic is created. The documents stay with the topic, section by section, ready for making cards later.
 * Data lives on each device and syncs through your own Supabase project when you sign in (`js/config.js`).
 * AI runs on keys you enter once per device in Settings. Add several free AIs (Gemini, Groq, OpenRouter, Cerebras or any OpenAI-compatible service) as a list. They are tried from top to bottom, and the app moves to the next one when a free limit is used up, a service is busy or a key is rejected. An AI that just failed is skipped for a few minutes. A paid Claude API key also works (Settings: Free AIs, Paid API or Off). Keys stay on the device, never in backups or sync (the order of the list does sync). Screenshots go to Gemini first. Loading a link uses Gemini's URL context tool or a Claude key; otherwise paste the text.
+* **Quiz me.** Tap ＋, paste the link to a Microsoft Learn module (or its text or a screenshot) and tap **Quiz me**. The AI writes 7 exam-style questions from the module in the style of the topic's exam profile: 5 on the text and 2 marked "Beyond the module" on closely related knowledge the exam may ask. You answer them right there. Questions you got wrong are saved with the module and come back in the daily session, even when the module has no cards yet. The page text is kept as material.
 * AI answers are checked before they are saved (quality.js). When a card or question breaks a rule, the problems go back to the AI once for a fix, so small free models still write good cards.
 
 ## Exam profile
@@ -23,6 +24,7 @@ written from the official practice assessment.
 
 * `node --test tests/*.test.mjs` runs the logic tests.
 * `python3 tests/e2e_providers.py` checks the chain (Gemini, Groq, switching on limits, resting, screenshots), loading a link with Gemini, the fix-up round and that keys stay on the device.
+* `python3 tests/e2e_modquiz.py` pastes a module, answers the 7 questions and checks that wrong ones come back.
 * `python3 tests/e2e.py` opens the app in headless Chromium with a faked Claude API and walks through the profile, the daily session, the mock exam and the card editor (needs Playwright with Chromium).
 
 This repository is the source of the app: there is no build step, the files are served as they are.

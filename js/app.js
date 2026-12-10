@@ -921,7 +921,7 @@ function openAdd({ conceptId = '', url = '' } = {}) {
       <fieldset class="depth"><legend>Depth</legend>${depthSeg(c?.depth || 'core')}</fieldset>
       <div class="row between wrap gap add-actions">
         <button type="button" class="btn link-btn" id="to-manual">Write it myself</button>
-        <div class="row gap"><button type="button" class="btn outline" id="make-one">Make 1 card</button><button type="button" class="btn primary" id="make-many">Make cards</button></div>
+        <div class="row gap wrap"><button type="button" class="btn outline" id="make-one">Make 1 card</button><button type="button" class="btn outline" id="make-many">Make cards</button><button type="button" class="btn primary" id="quiz-me">Quiz me</button></div>
       </div>
       <div id="add-preview"></div>`;
     const ta = $('#add-text', body);
@@ -933,6 +933,7 @@ function openAdd({ conceptId = '', url = '' } = {}) {
     $('#to-manual', body).onclick = () => { manual = true; draw(); };
     $('#make-one', body).onclick = (e) => make(e.target, 1);
     $('#make-many', body).onclick = (e) => make(e.target, 0);
+    $('#quiz-me', body).onclick = (e) => quizMe(e.currentTarget);
     body.addEventListener('change', async (e) => {
       if (e.target.name === 'depth') { const cc = conceptOf(); if (cc && cc.depth !== e.target.value) await M.setDepth(cc.id, e.target.value); }
     });
@@ -969,17 +970,8 @@ function openAdd({ conceptId = '', url = '' } = {}) {
     if (isUrl(ta.value) && !images.length && !(await loadLink(ta.value))) return;
     busy(btn, true, 'Writing…');
     try {
-      let c = conceptOf();
-      if (!c) {
-        btn.innerHTML = '<span class="spin"></span>Finding the module…';
-        const list = P.leaves(tId).map((l) => ({ id: l.id, path: P.pathOf(l).join(' > ') }));
-        const hit = await AI.routeSnippet({ topic: get('topics', tId), text: ta.value, images, concepts: list });
-        if (!hit) { busy(btn, false); return toast('Could not tell where this belongs. Pick the module above.', { type: 'error' }); }
-        $('#add-concept', box).value = hit.conceptId;
-        c = conceptOf();
-        $('#add-reason', box).innerHTML = `The AI put this into <b>${esc(c.title)}</b>. Change it above if that is wrong.`;
-        btn.innerHTML = '<span class="spin"></span>Writing…';
-      }
+      const c = await resolveConcept(btn, 'Writing…');
+      if (!c) return busy(btn, false);
       const depth = $('input[name=depth]:checked', box).value;
       const existing = all('cards').filter((x) => x.conceptId === c.id && P.isKnowledge(x)).map((x) => x.front);
       candidates = await AI.makeCards({ topic: get('topics', c.topicId), path: P.pathOf(c), concept: c, text: ta.value, images, depth, exactly, existing });
@@ -987,6 +979,95 @@ function openAdd({ conceptId = '', url = '' } = {}) {
       drawPreview();
     } catch (err) { toast(err.message, { type: 'error', ms: 7000 }); }
     busy(btn, false);
+  };
+
+  /** The chosen module, or (when set to automatic) the one the AI picks. null when none can be found. */
+  const resolveConcept = async (btn, nextLabel) => {
+    let c = conceptOf();
+    if (c) return c;
+    const ta = $('#add-text', box);
+    btn.innerHTML = '<span class="spin"></span>Finding the module…';
+    const list = P.leaves(tId).map((l) => ({ id: l.id, path: P.pathOf(l).join(' > ') }));
+    const hit = await AI.routeSnippet({ topic: get('topics', tId), text: ta.value, images, concepts: list });
+    if (!hit) { toast('Could not tell where this belongs. Pick the module above.', { type: 'error' }); return null; }
+    $('#add-concept', box).value = hit.conceptId;
+    c = conceptOf();
+    $('#add-reason', box).innerHTML = `The AI put this into <b>${esc(c.title)}</b>. Change it above if that is wrong.`;
+    btn.innerHTML = `<span class="spin"></span>${esc(nextLabel)}`;
+    return c;
+  };
+
+  // ---- Quiz me: questions straight from the pasted module, answered right here ----
+  const quizMe = async (btn) => {
+    const ta = $('#add-text', box);
+    if (!ta.value.trim() && !images.length) return toast('Paste the link to the module (or its text) first.', { type: 'error' });
+    if (isUrl(ta.value) && !images.length && !(await loadLink(ta.value))) return;
+    busy(btn, true, 'Writing questions…');
+    try {
+      const c = await resolveConcept(btn, 'Writing questions…');
+      if (!c) return busy(btn, false);
+      const existing = all('cards').filter((x) => x.conceptId === c.id && P.isQuiz(x)).map((x) => x.front);
+      const qs = await AI.generateModuleQuiz({ topic: get('topics', c.topicId), concept: c, text: ta.value, images, existing });
+      if (!qs.length) { busy(btn, false); return toast('No questions came back. Try again or paste more of the module.', { type: 'error' }); }
+      runQuiz(c, qs);
+    } catch (err) { busy(btn, false); toast(err.message, { type: 'error', ms: 7000 }); }
+  };
+
+  const runQuiz = (c, qs) => {
+    try { localStorage.setItem('lastTopic', c.topicId); } catch { /* ignore */ }
+    const body = $('#add-body', box);
+    const material = $('#add-text', box)?.value.trim() || ''; // read now, the text box is gone once the questions show
+    const orders = qs.map((q) => shuffle([...q.options.keys()]));
+    const st = { i: 0, picks: [], checked: false, results: [] };
+    const drawQ = () => {
+      if (st.i >= qs.length) return drawResult();
+      const q = qs[st.i];
+      const multi = isMulti(q);
+      const want = correctSet(q);
+      const ok = st.checked && isRight(q, st.picks);
+      body.innerHTML = `<div class="quiz-run">
+        <div class="row between gap center"><div class="progress grow" role="progressbar" aria-valuenow="${st.i}" aria-valuemin="0" aria-valuemax="${qs.length}"><span style="width:${(st.i / qs.length) * 100}%"></span></div><span class="sub nowrap">${st.i + 1} of ${qs.length}</span></div>
+        <div class="row gap wrap">${q.beyond ? '<span class="chip yellow">Beyond the module</span>' : ''}${multi ? '<span class="chip">Multiple answers</span>' : ''}</div>
+        <div class="question md">${md(q.front)}</div>
+        <ol class="mc">${orders[st.i].map((oi, pos) => {
+          const state = st.checked ? (want.includes(oi) ? 'right' : st.picks.includes(oi) ? 'wrong' : 'dim') : (st.picks.includes(oi) ? 'picked' : '');
+          const mark = state === 'right' ? '✓' : state === 'wrong' ? '✕' : 'ABCDEF'[pos];
+          return `<li><button type="button" class="mc-opt ${state}" data-q-opt="${oi}" ${st.checked ? 'disabled' : ''}><span class="badge">${mark}</span><span>${esc(q.options[oi])}</span></button></li>`;
+        }).join('')}</ol>
+        ${st.checked ? `<div class="feedback ${ok ? 'ok' : 'bad'}"><b>${ok ? 'Correct.' : 'Not quite.'}</b> ${q.explanation ? `<span class="md inline">${md(q.explanation)}</span>` : ''}</div>` : ''}
+        <div class="row end gap"><button type="button" class="btn primary" id="q-next" ${!st.checked && !st.picks.length ? 'disabled' : ''}>${st.checked ? (st.i + 1 < qs.length ? 'Next question' : 'See result') : 'Check answer'}</button></div>
+      </div>`;
+      $$('[data-q-opt]', body).forEach((b) => (b.onclick = () => {
+        const oi = Number(b.dataset.qOpt);
+        if (multi) { const k = st.picks.indexOf(oi); if (k >= 0) st.picks.splice(k, 1); else st.picks.push(oi); }
+        else { st.picks = [oi]; }
+        drawQ();
+      }));
+      $('#q-next', body).onclick = () => {
+        if (!st.checked) { st.checked = true; st.results.push(isRight(q, st.picks)); return drawQ(); }
+        st.i++; st.picks = []; st.checked = false; drawQ();
+      };
+    };
+    const drawResult = async () => {
+      const right = st.results.filter(Boolean).length;
+      const wrong = qs.filter((_, k) => !st.results[k]);
+      body.innerHTML = `<div class="quiz-run"><h3>${right} of ${qs.length} right · ${pct(right / qs.length)}</h3>
+        <p class="sub"><span class="spin"></span> Saving…</p></div>`;
+      try {
+        if (material || images.length) {
+          const stored = await Promise.all(images.map(saveImage));
+          await M.addSnippet({ topicId: c.topicId, conceptId: c.id, kind: source.url ? 'link' : 'text', url: source.url, title: source.title, text: material, images: stored });
+        }
+        if (wrong.length) await M.addQuizQuestions(c.topicId, wrong.map((q) => ({ ...q, conceptId: c.id, retry: true })));
+      } catch (err) { toast(err.message, { type: 'error' }); }
+      body.innerHTML = `<div class="quiz-run"><h3>${right} of ${qs.length} right · ${pct(right / qs.length)}</h3>
+        <p class="sub">${wrong.length ? `The ${wrong.length === 1 ? 'question' : `${wrong.length} questions`} you got wrong will come back in your daily session.` : 'All right. Nothing to repeat.'}</p>
+        ${wrong.map((q) => `<div class="panel"><div class="question md">${md(q.front)}</div><p class="sub"><b>Right:</b> ${correctSet(q).map((i) => esc(q.options[i])).join(' · ')}</p>${q.explanation ? `<div class="md inline">${md(q.explanation)}</div>` : ''}</div>`).join('')}
+        <div class="row end gap"><button type="button" class="btn ghost" id="q-done">Done</button><button type="button" class="btn primary" id="q-again">Next module</button></div></div>`;
+      $('#q-done', body).onclick = () => { closeModal(); rerender(); };
+      $('#q-again', body).onclick = () => { closeModal(); rerender(); openAdd(); };
+    };
+    drawQ();
   };
 
   const drawPreview = () => {

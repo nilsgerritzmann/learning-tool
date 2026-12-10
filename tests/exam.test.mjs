@@ -90,3 +90,13 @@ test('PL-300 starter profile has the four parts, no colons or dashes in prose', 
   assert.match(t, /row-level security/);
   assert.doesNotMatch(t, /[:;]|—|–/);
 });
+
+test('normalizeQuestions keeps the beyond flag only when it is true', () => {
+  const cards = [{ conceptId: 'c1' }];
+  const [a, b] = normalizeQuestions([
+    { question: 'Q1', options: ['a', 'b', 'c', 'd'], correct: 1, beyond: true },
+    { question: 'Q2', options: ['a', 'b', 'c', 'd'], correct: 0, beyond: 'yes' },
+  ], cards);
+  assert.equal(a.beyond, true);
+  assert.equal(b.beyond, undefined);
+});

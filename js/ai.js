@@ -518,6 +518,14 @@ ${(text || '(no material given)').slice(0, 40000)}` }];
   return list.slice(0, max);
 }
 
+const MC_RULES = `- Single-answer question: exactly 4 options, one clearly correct. The 3 wrong options must be competitive: plausible, similar in length and style, ideally taken from neighbouring features or concepts, so the learner has to know why they are wrong.
+- Multiple-answer question: only when the exam profile below asks for them. 5 or 6 options, 2 or 3 of them correct. The question says how many ("Select two.") or says "Select all answers that apply." The wrong options are just as competitive.
+- No "all of the above" or "none of the above". Do not put the answer in the question.
+- Explanation: one or two sentences on why the answer is right and why the closest wrong option is wrong.
+- The correct option must not stand out: same length and style as the wrong ones, and its words are not in the question.
+Example of a good item:
+{"question":"Your company must choose between two machines. Machine A lasts 3 years, machine B lasts 6 years, and both will be replaced when they wear out. You need to compare them fairly. Which method should you use?","options":["Equivalent annual annuity of each machine","Net present value of each machine over its own life","Payback period of each machine","Internal rate of return of each machine"],"correct":0,"explanation":"The equivalent annual annuity puts both machines on a per-year basis, so different lives do not distort the result. Comparing NPVs over unequal lives favours the longer machine."}`;
+
 /**
  * Multiple-choice quiz questions built from accepted knowledge cards.
  * cards: [{id, conceptId, concept, front, back}]  Returns [{conceptId, front, options, correct, explanation}]
@@ -528,13 +536,7 @@ export async function generateQuiz({ topic, scope, cards, count = 8, existing = 
 Rules:
 - Write them like real certification exam items: a short scenario of 1 to 3 sentences (a company, a report, a data source, a requirement), then a question that asks what to do, which option to choose, or what will happen ("You need to..., what should you use?"). Never just ask for a definition or repeat a card's front.
 - Each question applies one of the knowledge cards below. Only test what the cards support.
-- Single-answer question: exactly 4 options, one clearly correct. The 3 wrong options must be competitive: plausible, similar in length and style, ideally taken from neighbouring concepts in the list, so the learner has to know why they are wrong.
-- Multiple-answer question: only when the exam profile below asks for them. 5 or 6 options, 2 or 3 of them correct. The question says how many ("Select two.") or says "Select all answers that apply." The wrong options are just as competitive.
-- No "all of the above" or "none of the above". Do not put the answer in the question.
-- Explanation: one or two sentences on why the answer is right and why the closest wrong option is wrong.
-- The correct option must not stand out: same length and style as the wrong ones, and its words are not in the question.
-Example of a good item:
-{"question":"Your company must choose between two machines. Machine A lasts 3 years, machine B lasts 6 years, and both will be replaced when they wear out. You need to compare them fairly. Which method should you use?","options":["Equivalent annual annuity of each machine","Net present value of each machine over its own life","Payback period of each machine","Internal rate of return of each machine"],"correct":0,"explanation":"The equivalent annual annuity puts both machines on a per-year basis, so different lives do not distort the result. Comparing NPVs over unequal lives favours the longer machine."}
+${MC_RULES}
 - Write in English. Answer with JSON only.
 ${profileBlock(topic, 'questions')}`;
   const text = `Scope: ${scope}
@@ -547,6 +549,39 @@ Knowledge cards:
 ${list.slice(0, 60000)}`;
   const read = (data) => normalizeQuestions(Array.isArray(data) ? data : data.questions || data.items, cards);
   return jsonTask({ system, parts: [{ type: 'text', text }], maxTokens: 4500, read, check: (qs) => checkQuestions(qs, { existing }) });
+}
+
+/**
+ * Quiz questions straight from the text of one module (no cards in between).
+ * Most questions test the text. "beyond" of them test closely related knowledge the exam may ask that the module
+ * only touches on; those carry beyond:true so the app can mark them.
+ * Returns [{conceptId, front, options, correct, correctSet?, explanation, beyond}]
+ */
+export async function generateModuleQuiz({ topic, concept, text = '', images = [], count = 7, beyond = 2, existing = [] }) {
+  const system = `You write exam-style multiple-choice questions for someone preparing for: ${topic.goal || topic.name}.
+The learner has just read one module and now gets quizzed on it.
+Rules:
+- Write them like real certification exam items: a short scenario of 1 to 3 sentences (a company, a report, a data source, a requirement), then a question that asks what to do, which option to choose, or what will happen. Never just ask for a definition.
+- Cover the different points of the module, one point per question, so the whole module is tested. Do not test the same point twice.
+${MC_RULES}
+- Write in English. Answer with JSON only.
+${profileBlock(topic, 'questions')}`;
+  const userText = `Module: ${concept.title}
+Write exactly ${count} questions in total.
+- ${count - beyond} questions test what the module text says. Use only what the text supports.
+- ${beyond} questions are "beyond": they test closely related, well-established knowledge that this exam is likely to ask and that the module only touches on or leaves out (for example the neighbouring feature the wrong options come from). Set "beyond": true on them and start their explanation with "Beyond the module:". Only use facts you are certain of.
+- Put the "beyond" questions last.
+${topic?.examProfile?.text?.trim() ? 'If the profile gives a share of multiple-answer questions, make about that share multiple-answer, rounded up.\n' : ''}${existing.length ? `Do not repeat these existing questions:\n${existing.slice(0, 40).map((q) => `- ${q}`).join('\n')}\n` : ''}
+JSON format: {"questions":[{"question":"...","options":["...","...","...","..."],"correct":0,"explanation":"...","beyond":false}]}
+For a multiple-answer question "correct" is a list of option numbers, for example [1,3]. Option numbers start at 0.
+
+--- Module text ---
+${(text || '(see the images)').slice(0, 40000)}`;
+  const parts = [{ type: 'text', text: userText }];
+  images.forEach((dataUrl) => parts.push({ type: 'image', dataUrl }));
+  const read = (data) => normalizeQuestions(Array.isArray(data) ? data : data.questions || data.items, [{ conceptId: concept.id }]);
+  const list = await jsonTask({ system, parts, maxTokens: 5000, read, check: (qs) => checkQuestions(qs, { existing }) });
+  return list.slice(0, count);
 }
 
 /** Merge all material of a concept into one clean study note (markdown). */
