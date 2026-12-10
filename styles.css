@@ -437,7 +437,10 @@ body.focus #view { max-width: 820px; margin: 0 auto; padding-top: 20px; }
   .study-card { padding: 22px; border-radius: 22px; gap: 16px; min-height: 0; }
   .question { font-size: 24px; }
   .answer { font-size: 17px; }
-  .grades { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .grades { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  .grade { padding: 10px 2px; min-height: 56px; border-radius: 12px; }
+  .grade b { font-size: 14px; }
+  .grade span { font-size: 12px; }
   .grade kbd { display: none; }
   .btn.reveal-btn { width: 100%; min-height: 60px; }
   .study-below { margin-top: auto; }
