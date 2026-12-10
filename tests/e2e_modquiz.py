@@ -77,9 +77,13 @@ def main():
             check(page.query_selector('input[name=depth]') is not None, 'flashcards mode shows the depth choice')
             check('9-import-errors' in page.input_value('#add-text'), 'the pasted link survives switching mode')
             page.click('.pill label:has-text("Quiz")')
-            page.wait_for_selector('#quiz-me')
+            page.wait_for_selector('#quiz-save')
+            check(page.query_selector('#quiz-me') is None, 'there is no quiz-now button, only Add to training')
             calls.clear()
-            page.click('#quiz-me')
+            page.click('#quiz-save')
+            page.wait_for_selector('.add-sheet', state='detached')
+            check('#study' not in page.url, 'adding does not start a quiz')
+            page.goto(BASE + f"#study-{ids['t']}")
             page.wait_for_selector('.study-card .mc')
             sent = calls[0]
             check('exactly 7 questions' in sent['user'] and '"beyond"' in sent['user'], 'prompt asks for 7 questions with the beyond ones')
@@ -87,7 +91,7 @@ def main():
             saved = ev("""async (cid) => { const S = await import('./js/store.js'); return S.all('cards').filter((c) => c.conceptId === cid).map((c) => ({ type: c.type, mod: !!c.fromModule, beyond: !!c.beyond, src: (c.sourceIds || []).length })); }""", ids['c'])
             check(len(saved) == 7 and all(c['type'] == 'mc' and c['mod'] and c['src'] == 1 for c in saved), 'all 7 questions go into the deck, linked to the module text')
             check(sum(c['beyond'] for c in saved) == 2, 'the 2 beyond questions keep their flag')
-            check('Quiz · Resolve data import errors' in page.inner_text('.study-top') and '1 of 7' in page.inner_text('.study-top'), 'the quiz runs as a study session labelled with the module')
+            check('of 7' in page.inner_text('.study-top'), 'all 7 questions are in the daily training session')
 
             wrong = {4, 6}
             seen = set()
@@ -139,7 +143,7 @@ def main():
             page.click('#quiz-save')
             page.wait_for_selector('.add-sheet', state='detached')
             n2 = ev("""async (cid) => { const S = await import('./js/store.js'); return S.all('cards').filter((c) => c.conceptId === cid && c.fromModule).length; }""", ids['c2'])
-            check(n2 == 7 and '#study' not in page.url, 'Only add to deck saves the questions without starting a quiz')
+            check(n2 == 7 and '#study' not in page.url, 'a second module is added to training the same way')
             q = ev("""async (a) => { const S = await import('./js/store.js'); const P = await import('./js/plan.js'); const ids = P.buildQueue(S.get('topics', a.t)); return ids.filter((id) => S.get('cards', id).conceptId === a.c2).length; }""", ids)
             check(q >= 1, 'saved questions show up in the daily session')
             check(not errors, 'no console or page errors' + (': ' + '; '.join(errors[:3]) if errors else ''))

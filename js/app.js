@@ -905,10 +905,9 @@ function openAdd({ conceptId = '', url = '' } = {}) {
     const c = conceptOf();
     $('#depth-slot', box).innerHTML = mode === 'cards' ? pill('depth', [['core', 'Core'], ['exam', 'Exam'], ['deep', 'Deep']], c?.depth || 'core') : '';
     $('#add-actions', box).innerHTML = mode === 'quiz'
-      ? '<button type="button" class="linkish muted" id="quiz-save">Only add to deck</button><button type="button" class="btn primary" id="quiz-me">Start quiz</button>'
+      ? '<span></span><button type="button" class="btn primary" id="quiz-save">Add to training</button>'
       : '<button type="button" class="linkish muted" id="to-manual">Write it myself</button><button type="button" class="btn primary" id="make-many">Make cards</button>';
     if (mode === 'quiz') {
-      $('#quiz-me', box).onclick = (e) => quizMe(e.currentTarget, true);
       $('#quiz-save', box).onclick = (e) => quizMe(e.currentTarget, false);
     } else {
       $('#to-manual', box).onclick = () => { manual = true; draw(); };
@@ -1038,7 +1037,7 @@ function openAdd({ conceptId = '', url = '' } = {}) {
         session = newSession(c.topicId, rows.map((r) => r.id), false, `Quiz · ${c.title}`);
         go(`#study-${c.topicId}`);
       } else {
-        toast(`${rows.length} questions added to ${c.title}. They come up in your daily session.`, { type: 'ok', ms: 6000 });
+        toast(`${rows.length} questions for ${c.title} added to your training.`, { type: 'ok', ms: 6000 });
         rerender();
       }
     } catch (err) { busy(btn, false); toast(err.message, { type: 'error', ms: 7000 }); }
