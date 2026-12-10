@@ -1295,7 +1295,7 @@ function drawStudy() {
   view().innerHTML = `
     <div class="study">
       <div class="study-top">
-        <a href="#today" class="end-link" aria-label="End session">✕<span> End session</span></a>
+        <a href="#today" class="end-link" aria-label="End session" title="End session">✕</a>
         <div class="progress" role="progressbar" aria-label="Progress" aria-valuenow="${s.done}" aria-valuemin="0" aria-valuemax="${total}"><span style="width:${(s.done / Math.max(1, total)) * 100}%"></span></div>
         <span class="sub nowrap">${s.label ? `${esc(s.label)} · ` : s.drill ? 'Drill · ' : ''}${s.done + 1} of ${total}</span>
         ${s.undo.length ? '<button class="linkish" id="undo">Undo <kbd>Z</kbd></button>' : ''}
@@ -1484,7 +1484,7 @@ function drawExam() {
   view().innerHTML = `
     <div class="study exam">
       <div class="study-top">
-        <button class="end-link linkish" id="end-exam">✕<span> Stop</span></button>
+        <button class="end-link linkish" id="end-exam" aria-label="Stop" title="Stop">✕</button>
         <span class="exam-clock" id="exam-clock">${clock(q.limit - (Date.now() - q.start))}</span>
         <span class="sub nowrap">Question ${q.i + 1} of ${q.ids.length}</span>
         <button class="btn small" id="finish">Finish</button>

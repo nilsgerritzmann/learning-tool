@@ -304,7 +304,8 @@ body.focus #sidebar, body.focus #tabbar, body.focus .fab { display: none !import
 body.focus #view { max-width: 820px; margin: 0 auto; padding-top: 20px; }
 .study { display: flex; flex-direction: column; gap: 20px; }
 .study-top { display: flex; align-items: center; gap: 16px; }
-.end-link { color: var(--text2); font-weight: 500; white-space: nowrap; min-height: 44px; display: inline-flex; align-items: center; }
+.end-link { color: var(--muted); font-size: 20px; line-height: 1; width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; margin-left: -12px; border-radius: 10px; }
+.end-link:hover { color: var(--text); background: var(--bg); }
 .progress { flex: 1; height: 8px; background: var(--empty); border-radius: 999px; overflow: hidden; }
 .progress span { display: block; height: 100%; background: var(--accent); border-radius: 999px; transition: width .2s; }
 .study-stage { position: relative; }
@@ -430,8 +431,6 @@ body.focus #view { max-width: 820px; margin: 0 auto; padding-top: 20px; }
   body.focus #view { padding: 12px 16px 24px; min-height: 100vh; min-height: 100dvh; }
   .study { min-height: calc(100dvh - 36px); }
   .study-top { gap: 10px; }
-  .end-link span { display: none; }
-  .end-link { font-size: 20px; width: 44px; justify-content: center; }
   .study-stage { flex: 1; display: flex; }
   .study-stage .study-card { flex: 1; }
   .stack { inset: 8px -6px -8px 6px; }
