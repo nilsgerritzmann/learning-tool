@@ -248,7 +248,6 @@ export const DEFAULT_SETTINGS = {
   oaiModel: 'openai/gpt-oss-120b',
   claudeModel: 'claude-sonnet-5-5',
   ollamaModel: 'llama3.1',
-  look: 'classic',            // 'classic' | 'soft' | 'night'
   theme: 'auto',              // 'auto' | 'light' | 'dark'
   dailyMaxMinutes: 60,
   newPerDay: 20,              // new flashcards and questions together; reviews have no limit

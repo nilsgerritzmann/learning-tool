@@ -23,7 +23,7 @@ async function boot() {
   view().innerHTML = '<div class="loading"><span class="spin"></span> Loading your topics…</div>';
   await initPlatform();
   await store.init();
-  applyTheme(settings().theme); applyLook(settings().look);
+  applyTheme(settings().theme);
   store.onStatus(renderStatus);
   if (isWeb()) {
     platform.webFetch = () => !!AI.pageReader();
@@ -1594,7 +1594,16 @@ function examKeys(e) {
 // =====================================================================
 // Settings
 // =====================================================================
-const THEMES = [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']];
+const IC = {
+  plus: '<path d="M12 5v14M5 12h14"/>', clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/>', moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/>', auto: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none"/>',
+  palette: '<path d="M12 3a9 9 0 1 0 0 18c1.4 0 2-1 1.6-2-.4-1 .2-2 1.4-2H17a4 4 0 0 0 4-4c0-5-4-10-9-10z"/>',
+  up: '<path d="M12 19V5M6 11l6-6 6 6"/>', down: '<path d="M12 5v14M6 13l6 6 6-6"/>', more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+  download: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>', upload: '<path d="M12 20V9M7 13l5-5 5 5M5 4h14"/>', trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+};
+const ico = (n) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[n]}</svg>`;
+const lbl = (n, t) => `<span class="set-lbl">${ico(n)}<b>${t}</b></span>`;
+const THEMES = [['auto', 'Auto', 'auto'], ['light', 'Light', 'sun'], ['dark', 'Dark', 'moon']];
 const LEARN = {
   relaxed: { label: 'Relaxed', r: 0.85, m: 0.85, hint: 'Fewer reviews. You forget a little more between them.' },
   normal: { label: 'Normal', r: 0.9, m: 0.9, hint: 'A solid balance. You should remember about 9 of 10 cards when they come up.' },
@@ -1608,18 +1617,11 @@ const MODE_HINT = {
   none: 'Nothing is written by AI. You can still add cards by hand.',
 };
 
-const LOOKS = [['classic', 'Classic'], ['soft', 'Soft'], ['night', 'Night']];
-function applyLook(l) {
-  const look = l === 'soft' || l === 'night' ? l : 'classic';
-  if (look === 'classic') delete document.documentElement.dataset.look; else document.documentElement.dataset.look = look;
-  try { localStorage.setItem('lt-look', look); } catch { /* private mode */ }
-  document.querySelector('meta[name=theme-color]')?.setAttribute('content', look === 'soft' ? '#5B5BD6' : look === 'night' ? '#101114' : '#1D3BD1');
-}
 function applyTheme(t) {
   const theme = t === 'light' || t === 'dark' ? t : 'auto';
   if (theme === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = theme;
   try { localStorage.setItem('lt-theme', theme); } catch { /* private mode */ }
-  if (document.documentElement.dataset.look) return;
+  try { localStorage.removeItem('lt-look'); } catch { /* private mode */ }
   const dark = theme === 'dark' || (theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
   document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#0E1014' : '#1D3BD1');
 }
@@ -1629,7 +1631,7 @@ function renderSettings() {
   const near = (a, b) => Math.abs(a - b) < 0.001;
   // everything you can change lives in st; every change is saved a moment later
   const st = {
-    provider: s.provider, theme: s.theme, look: s.look, chain: s.chain.map((e) => ({ ...e })),
+    provider: s.provider, theme: s.theme, chain: s.chain.map((e) => ({ ...e })),
     claudeKey: s.claudeKey, claudeModel: s.claudeModel, ollamaModel: s.ollamaModel,
     dailyMaxMinutes: s.dailyMaxMinutes, newPerDay: s.newPerDay, targetRetention: s.targetRetention, masteryThreshold: s.masteryThreshold,
   };
@@ -1638,7 +1640,7 @@ function renderSettings() {
   const ui = { details: new Set(), suggest: !st.chain.length && st.provider === 'free', testing: false, note: '' };
   const clamp = (v, lo, hi, d) => (Number.isFinite(Number(v)) ? Math.min(hi, Math.max(lo, Number(v))) : d);
   const payload = () => ({
-    provider: st.provider, theme: st.theme, look: st.look,
+    provider: st.provider, theme: st.theme,
     chain: st.chain.map((e) => ({ ...e, key: String(e.key || '').trim(), base: String(e.base || '').trim(), model: String(e.model || '').trim() })),
     claudeKey: String(st.claudeKey || '').trim(), claudeModel: String(st.claudeModel || '').trim() || s.claudeModel, ollamaModel: String(st.ollamaModel || '').trim() || s.ollamaModel,
     dailyMaxMinutes: clamp(st.dailyMaxMinutes, 5, 600, 60), newPerDay: Math.round(clamp(st.newPerDay, 0, 500, 20)), targetRetention: clamp(st.targetRetention, 0.7, 0.97, 0.9), masteryThreshold: clamp(st.masteryThreshold, 0.5, 0.99, 0.9),
@@ -1674,8 +1676,8 @@ function renderSettings() {
       <section class="set-sec">
         <div class="set-head"><h2>Your data</h2><p>${store.status.mode === 'cloud' ? 'Stored privately in your Claude account, inside this app.' : (isWeb() ? 'Stored on this device and, when you are signed in, synced to your own database.' : 'Stored in this browser on this computer.')}</p></div>
         <div class="set-body">
-          <div class="set-row set-line"><div><b>Backup</b><p class="sub">Export now and then. Keys are not included.</p></div><div class="row gap wrap"><button class="btn small" id="export">Export</button><label class="btn small">Import<input type="file" id="import" accept="application/json" hidden></label></div></div>
-          <div class="set-row set-line danger-row"><div><b>Delete all data</b><p class="sub">Topics, material, cards and history. Export a backup first.</p></div><button class="btn small danger ghost" id="wipe">Delete…</button></div>
+          <div class="set-row set-line"><div><b>Backup</b><p class="sub">Export now and then. Keys are not included.</p></div><div class="row gap wrap"><button class="btn small" id="export">${ico('download')}Export</button><label class="btn small">${ico('upload')}Import<input type="file" id="import" accept="application/json" hidden></label></div></div>
+          <div class="set-row set-line danger-row"><div><b>Delete all data</b><p class="sub">Topics, material, cards and history. Export a backup first.</p></div><button class="btn small danger ghost" id="wipe">${ico('trash')}Delete…</button></div>
         </div>
       </section>
     </div>`;
@@ -1695,9 +1697,9 @@ function renderSettings() {
         <div class="ai-name"><b>${esc(p.label)}</b><span class="sub ai-status">${esc(stt.t)}</span></div>
         <input class="ai-key" type="password" data-f="key" value="${esc(e.key)}" autocomplete="off" placeholder="Paste your key" aria-label="${esc(p.label)} key">
         <label class="switch" title="Switch on or off"><input type="checkbox" data-f="on" ${e.on !== false ? 'checked' : ''} aria-label="${esc(p.label)} on"></label>
-        <button type="button" class="icon-btn" data-act="up" ${i === 0 ? 'disabled' : ''} aria-label="Try earlier" title="Try earlier">↑</button>
-        <button type="button" class="icon-btn" data-act="down" ${i === st.chain.length - 1 ? 'disabled' : ''} aria-label="Try later" title="Try later">↓</button>
-        <button type="button" class="icon-btn" data-act="details" aria-expanded="${open}" aria-label="Details" title="Details">⋯</button>
+        <button type="button" class="icon-btn" data-act="up" ${i === 0 ? 'disabled' : ''} aria-label="Try earlier" title="Try earlier">${ico('up')}</button>
+        <button type="button" class="icon-btn" data-act="down" ${i === st.chain.length - 1 ? 'disabled' : ''} aria-label="Try later" title="Try later">${ico('down')}</button>
+        <button type="button" class="icon-btn" data-act="details" aria-expanded="${open}" aria-label="Details" title="Details">${ico('more')}</button>
       </div>
       ${stt.c === 'warn' || stt.c === 'bad' ? `<p class="ai-msg ${stt.c}">${esc(h?.msg || '')}</p>` : ''}
       ${open ? `<div class="ai-details">
@@ -1743,9 +1745,9 @@ function renderSettings() {
   // ---- Learning and appearance ----
   const drawLearn = () => {
     const cur = Object.entries(LEARN).find(([, v]) => near(v.r, st.targetRetention) && near(v.m, st.masteryThreshold))?.[0] || 'custom';
-    const step = (k, min, max, by, unit, label) => `<div class="set-row set-line"><b>${label}</b><div class="step"><button type="button" data-step="${-by}" data-for="${k}" aria-label="Less">−</button><input type="number" data-k="${k}" min="${min}" max="${max}" value="${esc(st[k])}" aria-label="${label}"><button type="button" data-step="${by}" data-for="${k}" aria-label="More">+</button><span class="unit">${unit}</span></div></div>`;
-    $('#learn-body').innerHTML = step('newPerDay', 0, 500, 5, 'new', 'New per day') + step('dailyMaxMinutes', 5, 600, 5, 'min', 'Daily time') + `
-      <div class="set-row set-line"><b title="${cur === 'custom' ? 'Your own values' : esc(LEARN[cur].hint)}">Memory goal</b>
+    const step = (k, min, max, by, unit, label, icon) => `<div class="set-row set-line">${lbl(icon, label)}<div class="step"><button type="button" data-step="${-by}" data-for="${k}" aria-label="Less">−</button><span class="mid"><input type="number" data-k="${k}" min="${min}" max="${max}" value="${esc(st[k])}" aria-label="${label}"><span class="unit">${unit}</span></span><button type="button" data-step="${by}" data-for="${k}" aria-label="More">+</button></div></div>`;
+    $('#learn-body').innerHTML = step('newPerDay', 0, 500, 5, 'new', 'New per day', 'plus') + step('dailyMaxMinutes', 5, 600, 5, 'min', 'Daily time', 'clock') + `
+      <div class="set-row set-line"><span class="set-lbl" title="${cur === 'custom' ? 'Your own values' : esc(LEARN[cur].hint)}">${ico('target')}<b>Memory goal</b></span>
         <div class="segmented" role="radiogroup" aria-label="Memory goal">${Object.entries(LEARN).map(([k, v]) => `<button type="button" role="radio" aria-checked="${cur === k}" data-learn="${k}" class="${cur === k ? 'on' : ''}">${v.label}</button>`).join('')}${cur === 'custom' ? '<button type="button" role="radio" aria-checked="true" class="on" disabled>Custom</button>' : ''}</div></div>
       <details class="fine"><summary>Fine-tune</summary>
         <div class="grid2 form">
@@ -1754,8 +1756,7 @@ function renderSettings() {
         </div></details>`;
   };
   const drawTheme = () => {
-    $('#theme-body').innerHTML = `<div class="set-row set-line"><b>Theme</b><div class="segmented" role="radiogroup" aria-label="Theme">${THEMES.map(([v, l]) => `<button type="button" role="radio" aria-checked="${st.theme === v}" data-theme-set="${v}" class="${st.theme === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
-      <div class="set-row set-line"><b>Look</b><div class="segmented" role="radiogroup" aria-label="Look">${LOOKS.map(([v, l]) => `<button type="button" role="radio" aria-checked="${(st.look || 'classic') === v}" data-look-set="${v}" class="${(st.look || 'classic') === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
+    $('#theme-body').innerHTML = `<div class="set-row set-line">${lbl('palette', 'Theme')}<div class="segmented" role="radiogroup" aria-label="Theme">${THEMES.map(([v, l, i]) => `<button type="button" role="radio" aria-checked="${st.theme === v}" data-theme-set="${v}" class="${st.theme === v ? 'on' : ''}">${ico(i)}${l}</button>`).join('')}</div></div>`;
   };
   drawAI(); drawLearn(); drawTheme();
 
@@ -1780,7 +1781,6 @@ function renderSettings() {
       inp.dispatchEvent(new Event('input', { bubbles: true })); return;
     }
     if (d.mode) { st.provider = d.mode; ui.note = ''; if (d.mode === 'free' && !st.chain.length) ui.suggest = true; drawAI(); await saveNow(); return; }
-    if (d.lookSet) { st.look = d.lookSet; applyLook(st.look); drawTheme(); await saveNow(); return; }
     if (d.themeSet) { st.theme = d.themeSet; applyTheme(st.theme); drawTheme(); await saveNow(); return; }
     if (d.learn) { st.targetRetention = LEARN[d.learn].r; st.masteryThreshold = LEARN[d.learn].m; drawLearn(); await saveNow(); return; }
     if (b.id === 'ai-add') { ui.suggest = !ui.suggest; drawAI(); return; }
