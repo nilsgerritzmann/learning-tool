@@ -61,7 +61,7 @@ async function boot() {
   window.addEventListener('hashchange', route);
   setupDesktop();
   document.addEventListener('keydown', globalKeys);
-  $('#capture-btn').onclick = () => openAdd();
+  $('#capture-btn').onclick = () => { if ($('#modal') && window.matchMedia('(min-width: 1000px)').matches) closeModal(); else openAdd(); };
   document.addEventListener('click', (e) => { const l = e.target.closest?.('a[href="#new"]'); if (l && !l.hasAttribute('data-page') && !e.metaKey && !e.ctrlKey) { e.preventDefault(); openNewTopic(); } });
   route();
   let t = null;

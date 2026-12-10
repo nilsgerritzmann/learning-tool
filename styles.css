@@ -80,7 +80,6 @@ kbd { font: 11px var(--font); border: 1px solid var(--line2); border-radius: 4px
 .fab { position: fixed; right: 24px; bottom: 24px; z-index: 20; background: var(--accent); color: #fff; border: 0; border-radius: 999px; width: 52px; height: 52px; padding: 0; font: 400 28px/1 var(--font); box-shadow: 0 6px 18px rgba(29, 59, 209, .28); cursor: pointer; display: grid; place-items: center; }
 .fab:hover { background: var(--accent-dark); }
 .fab kbd { color: #fff; border-color: rgba(255, 255, 255, .6); }
-.has-modal .fab { display: none; }
 
 /* ---------- main ---------- */
 #view { padding: 36px clamp(20px, 3vw, 48px) 120px; max-width: 1600px; width: 100%; outline: none; display: flex; flex-direction: column; gap: 22px; }
@@ -855,3 +854,11 @@ select.quiet { padding-right: 22px; background-position: right 4px center; }
 #nt-host .drop .sub { font-size: 12.5px; margin: 0; }
 #nt-host .newtop-go { margin-top: 2px; }
 #nt-host > .sub { font-size: 12.5px; margin: 0; }
+
+/* Plus button stays put while a dialog is open. On wide screens it sits above the scrim and turns into a close button. */
+@media (min-width: 1000px) {
+  .has-modal .fab { z-index: 60; background: var(--text); box-shadow: 0 6px 20px rgba(0, 0, 0, .3); }
+  .has-modal .fab, .has-modal .fab:hover { transform: rotate(45deg); }
+  .has-modal .fab:active { transform: rotate(45deg) scale(.94); }
+  .has-modal .fab kbd { display: none; }
+}
