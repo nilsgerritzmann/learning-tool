@@ -5,6 +5,7 @@ import * as M from './model.js';
 import * as P from './plan.js';
 import * as AI from './ai.js';
 import * as Q from './queue.js';
+import { VERSION, VERSION_DATE } from './version.js';
 import { readFile, ACCEPT } from './files.js';
 import { correctSet, isMulti, isRight } from './exam.js';
 import { GRADES, Rating, preview, humanInterval, recall, isNew } from './srs.js';
@@ -128,7 +129,7 @@ function renderNav(name, id) {
     <div class="nav-label">Topics</div>
     ${topics.map((t) => `<a href="#topic-${t.id}" class="${cur === t.id ? 'on' : ''}">${icon('topic')}<span class="ellipsis">${esc(t.name)}</span></a>`).join('')}
     <a href="#new" class="${name === 'new' ? 'on' : ''} muted">${icon('plus')}New topic</a>
-    <div class="nav-foot"><a href="#settings" class="${name === 'settings' ? 'on' : ''}">${icon('settings')}Settings</a><div id="install-slot"></div><div id="save-status"></div>${AI.aiReady() ? `AI: ${esc(AI.providerLabel())}` : '<a href="#settings" class="warn-link">AI not set up</a>'}</div>`;
+    <div class="nav-foot"><a href="#settings" class="${name === 'settings' ? 'on' : ''}">${icon('settings')}Settings</a><div id="install-slot"></div><div id="save-status"></div>${AI.aiReady() ? `AI: ${esc(AI.providerLabel())}` : '<a href="#settings" class="warn-link">AI not set up</a>'}<div class="app-version">Version ${VERSION}</div></div>`;
   const tab = (href, on, ic, label, extra = '') => `<a href="${href}" class="${on ? 'on' : ''}">${icon(ic, 22)}<span>${label}</span>${extra}</a>`;
   $('#tabbar').innerHTML = `
     ${tab('#today', name === '', 'today', 'Today', due ? `<i class="dot-badge">${due > 99 ? '99+' : due}</i>` : '')}
@@ -1657,6 +1658,7 @@ function renderSettings() {
   view().innerHTML = `
     ${helperBanner()}
     <header class="page-head"><h1>Settings</h1><span class="sub saved" id="set-saved" aria-live="polite"></span></header>
+    <p class="sub app-version">Version ${VERSION} · ${VERSION_DATE}</p>
     <div class="settings" id="settings-root">
       <section class="set-sec">
         <div class="set-head"><h2>AI</h2><p>Writes your cards and questions. Keys stay on this device. They are never synced and never in backups.</p></div>

@@ -706,3 +706,4 @@ body.focus #view { max-width: 820px; margin: 0 auto; padding-top: 20px; }
 .quiz-run { display: flex; flex-direction: column; gap: 14px; }
 .quiz-run h3 { margin: 0; }
 .quiz-run .question { font-size: 17px; line-height: 1.5; }
+.app-version { font-size: 12px; color: var(--text2); margin-top: 6px; }
