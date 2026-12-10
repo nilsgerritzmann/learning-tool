@@ -72,11 +72,11 @@ def main():
             page.select_option('#add-concept', ids['c'])
             page.fill('#add-text', 'https://learn.microsoft.com/en-us/training/modules/get-data/9-import-errors')
             # switching to flashcards and back keeps what was pasted
-            page.click('.mode-tiles label:has-text("Flashcards")')
+            page.click('.pill label:has-text("Flashcards")')
             page.wait_for_selector('#make-many')
             check(page.query_selector('input[name=depth]') is not None, 'flashcards mode shows the depth choice')
             check('9-import-errors' in page.input_value('#add-text'), 'the pasted link survives switching mode')
-            page.click('.mode-tiles label:has-text("Quiz questions")')
+            page.click('.pill label:has-text("Quiz")')
             page.wait_for_selector('#quiz-me')
             calls.clear()
             page.click('#quiz-me')

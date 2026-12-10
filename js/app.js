@@ -855,14 +855,10 @@ function renderConcept(id) {
 const addMode = () => { try { return localStorage.getItem('addMode') === 'cards' ? 'cards' : 'quiz'; } catch { return 'quiz'; } };
 const setAddMode = (m) => { try { localStorage.setItem('addMode', m); } catch { /* ignore */ } };
 
-function depthSeg(depth) {
-  const count = (d) => (d.range[0] === d.range[1] ? `${d.range[0]} card` : `${d.range[0]} to ${d.range[1]} cards`);
-  return `<div class="depth-tiles" role="radiogroup" aria-label="Depth">${Object.entries(AI.DEPTHS).map(([k, d]) => `<label><input type="radio" name="depth" value="${k}" ${k === depth ? 'checked' : ''}><b>${d.label}</b><span class="dt-count">${count(d)}</span><span class="dt-hint">${esc(d.hint)}</span></label>`).join('')}</div>`;
-}
 
-function conceptSelect(topicId, selected, id = 'concept', { auto = false } = {}) {
+function conceptSelect(topicId, selected, id = 'concept', { auto = false, quiet = false } = {}) {
   const tops = P.childrenOf(topicId, null);
-  let html = `<select id="${id}" name="concept">${auto ? `<option value="">✦ Let AI choose</option>` : '<option value="">Choose a module…</option>'}`;
+  let html = `<select id="${id}" name="concept" ${quiet ? 'class="quiet" aria-label="Module"' : ''}>${auto ? `<option value="">${quiet ? 'Module: AI picks' : '✦ Let AI choose'}</option>` : '<option value="">Choose a module…</option>'}`;
   for (const top of tops) {
     const ls = P.descendantLeaves(top);
     if (ls.length === 1 && ls[0].id === top.id) { html += `<option value="${top.id}" ${top.id === selected ? 'selected' : ''}>${esc(top.title)}</option>`; continue; }
@@ -884,26 +880,52 @@ function openAdd({ conceptId = '', url = '' } = {}) {
   let manual = !aiOn;
   const keep = { text: '', sourceHtml: '' }; // what was pasted survives switching between quiz and flashcards
 
+  const pill = (name, items, on) => `<div class="pill" role="radiogroup">${items.map(([v, label]) => `<label><input type="radio" name="${name}" value="${v}" ${v === on ? 'checked' : ''}><span>${label}</span></label>`).join('')}</div>`;
   const box = modal(`<div class="add-sheet">
     <div class="row between"><h2>Add a module</h2><button class="icon" id="add-close" title="Close (Esc)">✕</button></div>
-    <div class="row gap wrap add-target">
-      ${topics.length > 1 ? `<select id="add-topic" aria-label="Topic">${topics.map((t) => `<option value="${t.id}" ${t.id === tId ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>` : ''}
-      <label class="grow">Goes to <span id="add-slot">${conceptSelect(tId, conceptId, 'add-concept', { auto: aiOn })}</span></label>
+    <div id="add-body"></div>
+    <div class="add-bar" id="add-bar">
+      ${pill('add-mode', [['quiz', 'Quiz'], ['cards', 'Flashcards']], addMode())}
+      <span id="depth-slot"></span>
+      <span class="add-where">
+        ${topics.length > 1 ? `<select id="add-topic" class="quiet" aria-label="Topic">${topics.map((t) => `<option value="${t.id}" ${t.id === tId ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>` : ''}
+        <span id="add-slot">${conceptSelect(tId, conceptId, 'add-concept', { auto: aiOn, quiet: true })}</span>
+      </span>
     </div>
     <p class="sub" id="add-reason"></p>
-    <div id="add-body"></div>
+    <div class="row between gap add-actions" id="add-actions"></div>
+    <div id="add-preview"></div>
   </div>`, { wide: true });
   $('#add-close', box).onclick = closeModal;
   const conceptOf = () => get('concepts', $('#add-concept', box).value);
 
+  // actions and the depth switch follow the mode; the pasted text stays where it is
+  const drawControls = () => {
+    const mode = addMode();
+    const c = conceptOf();
+    $('#depth-slot', box).innerHTML = mode === 'cards' ? pill('depth', [['core', 'Core'], ['exam', 'Exam'], ['deep', 'Deep']], c?.depth || 'core') : '';
+    $('#add-actions', box).innerHTML = mode === 'quiz'
+      ? '<button type="button" class="linkish muted" id="quiz-save">Only add to deck</button><button type="button" class="btn primary" id="quiz-me">Start quiz</button>'
+      : '<button type="button" class="linkish muted" id="to-manual">Write it myself</button><button type="button" class="btn primary" id="make-many">Make cards</button>';
+    if (mode === 'quiz') {
+      $('#quiz-me', box).onclick = (e) => quizMe(e.currentTarget, true);
+      $('#quiz-save', box).onclick = (e) => quizMe(e.currentTarget, false);
+    } else {
+      $('#to-manual', box).onclick = () => { manual = true; draw(); };
+      $('#make-many', box).onclick = (e) => make(e.currentTarget, 0);
+    }
+  };
+
   const draw = () => {
     const body = $('#add-body', box);
+    $('#add-bar', box).hidden = manual;
+    $('#add-actions', box).hidden = manual;
     if (manual) {
       body.innerHTML = `
         <form class="form" id="add-manual">
           <label>Question <textarea name="front" rows="2" required></textarea></label>
           <label>Answer <textarea name="back" rows="4" required></textarea></label>
-          <div class="row between wrap gap">${aiOn ? '<button type="button" class="btn link-btn" id="to-ai">← Let AI write cards</button>' : '<span class="sub">Set up an AI in Settings to let it write cards.</span>'}
+          <div class="row between wrap gap">${aiOn ? '<button type="button" class="linkish muted" id="to-ai">← Back</button>' : '<span class="sub">Set up an AI in Settings to let it write cards.</span>'}
             <button class="btn primary">Save card</button></div>
         </form>`;
       $('#to-ai', body) && ($('#to-ai', body).onclick = () => { manual = false; draw(); });
@@ -918,48 +940,20 @@ function openAdd({ conceptId = '', url = '' } = {}) {
       setTimeout(() => $('textarea', body)?.focus(), 30);
       return;
     }
-    const c = conceptOf();
-    const mode = addMode();
     body.innerHTML = `
-      <textarea id="add-text" rows="6" placeholder="Paste the link to a Learn module. Its text or a screenshot work too."></textarea>
+      <textarea id="add-text" rows="7" placeholder="Paste a link to a Learn module, its text or a screenshot"></textarea>
       <div class="thumbs" id="add-imgs"></div>
-      <p class="sub" id="add-source"></p>
-      <div class="mode-tiles" role="radiogroup" aria-label="What to make">
-        <label><input type="radio" name="add-mode" value="quiz" ${mode === 'quiz' ? 'checked' : ''}><b>Quiz questions</b><span class="dt-hint">7 exam-style questions, 2 of them beyond the module. They go into your deck and you answer them right away.</span></label>
-        <label><input type="radio" name="add-mode" value="cards" ${mode === 'cards' ? 'checked' : ''}><b>Flashcards</b><span class="dt-hint">For facts you want to recall exactly, like a DAX function or a setting name.</span></label>
-      </div>
-      ${mode === 'quiz' ? `
-      <div class="row between wrap gap add-actions">
-        <button type="button" class="btn link-btn" id="quiz-save">Only add to deck</button>
-        <button type="button" class="btn primary" id="quiz-me">Make questions and start</button>
-      </div>` : `
-      <fieldset class="depth"><legend>Depth</legend>${depthSeg(c?.depth || 'core')}</fieldset>
-      <div class="row between wrap gap add-actions">
-        <button type="button" class="btn link-btn" id="to-manual">Write it myself</button>
-        <div class="row gap wrap"><button type="button" class="btn outline" id="make-one">Make 1 card</button><button type="button" class="btn primary" id="make-many">Make cards</button></div>
-      </div>`}
-      <div id="add-preview"></div>`;
+      <p class="sub" id="add-source"></p>`;
     const ta = $('#add-text', body);
     if (keep.text) ta.value = keep.text;
+    if (keep.sourceHtml) $('#add-source', body).innerHTML = keep.sourceHtml;
     attachSmartPaste(ta, (src) => { images.push(src); drawImgs(); });
     ta.addEventListener('paste', (e) => {
       const txt = e.clipboardData?.getData('text/plain')?.trim() || '';
       if (isUrl(txt) && !ta.value.trim()) setTimeout(() => loadLink(txt), 0);
     });
     ta.addEventListener('input', () => { keep.text = ta.value; });
-    if (keep.sourceHtml) $('#add-source', body).innerHTML = keep.sourceHtml;
-    $$('input[name=add-mode]', body).forEach((r) => (r.onchange = () => { keep.text = ta.value; keep.sourceHtml = $('#add-source', body).innerHTML; setAddMode(r.value); candidates = []; draw(); }));
-    if (mode === 'quiz') {
-      $('#quiz-me', body).onclick = (e) => quizMe(e.currentTarget, true);
-      $('#quiz-save', body).onclick = (e) => quizMe(e.currentTarget, false);
-    } else {
-      $('#to-manual', body).onclick = () => { manual = true; draw(); };
-      $('#make-one', body).onclick = (e) => make(e.target, 1);
-      $('#make-many', body).onclick = (e) => make(e.target, 0);
-      body.addEventListener('change', async (e) => {
-        if (e.target.name === 'depth') { const cc = conceptOf(); if (cc && cc.depth !== e.target.value) await M.setDepth(cc.id, e.target.value); }
-      });
-    }
+    drawControls();
     drawImgs();
     setTimeout(() => ta.focus(), 30);
   };
@@ -1017,7 +1011,7 @@ function openAdd({ conceptId = '', url = '' } = {}) {
     if (!hit) { toast('Could not tell where this belongs. Pick the module above.', { type: 'error' }); return null; }
     $('#add-concept', box).value = hit.conceptId;
     c = conceptOf();
-    $('#add-reason', box).innerHTML = `The AI put this into <b>${esc(c.title)}</b>. Change it above if that is wrong.`;
+    $('#add-reason', box).innerHTML = `The AI put this into <b>${esc(c.title)}</b>. Change it below if that is wrong.`;
     btn.innerHTML = `<span class="spin"></span>${esc(nextLabel)}`;
     return c;
   };
@@ -1091,8 +1085,10 @@ function openAdd({ conceptId = '', url = '' } = {}) {
     rerender();
   };
 
-  box.addEventListener('change', (e) => {
-    if (e.target.id === 'add-topic') { tId = e.target.value; $('#add-slot', box).innerHTML = conceptSelect(tId, '', 'add-concept', { auto: aiOn }); }
+  box.addEventListener('change', async (e) => {
+    if (e.target.name === 'add-mode') { setAddMode(e.target.value); candidates = []; drawPreview(); drawControls(); return; }
+    if (e.target.name === 'depth') { const cc = conceptOf(); if (cc && cc.depth !== e.target.value) await M.setDepth(cc.id, e.target.value); return; }
+    if (e.target.id === 'add-topic') { tId = e.target.value; $('#add-slot', box).innerHTML = conceptSelect(tId, '', 'add-concept', { auto: aiOn, quiet: true }); }
     if (e.target.id === 'add-concept') {
       $('#add-reason', box).textContent = '';
       const c = conceptOf();
