@@ -735,3 +735,18 @@ select.quiet:hover { color: var(--text); }
 html:has(body.focus) { overflow-x: hidden; overscroll-behavior: none; }
 body.focus { overflow-x: hidden; overscroll-behavior: none; touch-action: pan-y; }
 body.focus #view { overflow-x: clip; }
+
+/* focus mode on phone: fixed screen, only the card scrolls */
+@media (max-width: 760px) {
+  html:has(body.focus), body.focus { height: 100dvh; overflow: hidden; }
+  body.focus #view { height: 100dvh; min-height: 0; box-sizing: border-box; overflow: hidden; padding: 12px 16px calc(14px + env(safe-area-inset-bottom)); gap: 0; }
+  body.focus .study { height: 100%; min-height: 0; gap: 14px; }
+  body.focus .study-top { flex: none; }
+  body.focus .study-stage { flex: 1 1 auto; min-height: 0; display: flex; }
+  body.focus .study-card { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; touch-action: pan-y; }
+  body.focus .study-card > * { flex: none; }
+  body.focus .study-below { flex: none; margin-top: 0; }
+  body.focus .study-done { overflow-y: auto; max-height: 100%; }
+}
+.study-card .chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; display: inline-block; line-height: 1.5; }
+.study-card .row.between.wrap { min-width: 0; }
