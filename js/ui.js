@@ -51,10 +51,11 @@ export function toast(msg, { type = 'info', ms = 3500, action } = {}) {
   const el = document.createElement('div');
   el.className = `toast ${type}`;
   el.innerHTML = `<span>${esc(msg)}</span>${action ? `<button class="link">${esc(action.label)}</button>` : ''}`;
-  if (action) el.querySelector('button').onclick = () => { action.run(); el.remove(); };
+  const bye = () => { if (!el.isConnected || el.classList.contains('out')) return; el.classList.add('out'); setTimeout(() => el.remove(), 170); };
+  if (action) el.querySelector('button').onclick = () => { action.run(); bye(); };
   host.append(el);
   while (host.children.length > 3) host.firstElementChild.remove();
-  if (ms) setTimeout(() => el.remove(), ms);
+  if (ms) setTimeout(bye, ms);
   return el;
 }
 
@@ -76,8 +77,9 @@ export function closeModal() {
   const m = $('#modal');
   if (!m) return;
   m._onClose?.();
-  m.remove();
   document.body.classList.remove('has-modal');
+  m.id = 'modal-out';
+  setTimeout(() => m.remove(), 150);
 }
 
 export function confirmBox(text, { ok = 'Delete', danger = true } = {}) {

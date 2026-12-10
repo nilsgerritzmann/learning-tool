@@ -753,3 +753,85 @@ body.focus #view { overflow-x: clip; }
 }
 .study-card .chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; display: inline-block; line-height: 1.5; }
 .study-card .row.between.wrap { min-width: 0; }
+
+
+/* ================= Looks and motion, taken over from the job cockpit ================= */
+:root[data-look="soft"] {
+  color-scheme: light;
+  --bg: #F4F5F8; --panel: #FFFFFF; --text: #1D2130; --text2: #3F4658; --muted: #646B7D;
+  --line: #E3E6EC; --line2: #D4D8E0;
+  --accent: #5B5BD6; --accent-dark: #4343B8; --accent-soft: #ECECFB; --accent-2: #6B6BE0;
+  --hl: #F2E94E; --hl-soft: #FBF6B5; --hl-panel: #FBFAEA; --hl-line: #C9BE2A;
+  --danger: #C0362C; --danger-soft: #FBE4E1; --empty: #E3E6EC; --m1: #CFCFF3; --m2: #8E8EE6; --m3: #5B5BD6;
+}
+:root[data-look="soft"] .panel, :root[data-look="soft"] .card-row, :root[data-look="soft"] .tile, :root[data-look="soft"] .study-card, :root[data-look="soft"] .set-body:not(.flat) {
+  border-color: transparent; box-shadow: 0 1px 2px rgba(29, 33, 48, .06), 0 6px 20px rgba(29, 33, 48, .06);
+}
+:root[data-look="soft"] .panel, :root[data-look="soft"] .card-row, :root[data-look="soft"] .study-card { border-radius: 20px; }
+:root[data-look="night"] {
+  color-scheme: dark;
+  --bg: #101114; --panel: #18191D; --text: #ECEDF0; --text2: #C4C7CF; --muted: #9A9EA8;
+  --line: #2A2C32; --line2: #363840;
+  --accent: #B6F36B; --accent-dark: #C9F78F; --accent-soft: #26331A; --accent-2: #26331A;
+  --hl: #B6F36B; --hl-soft: #26331A; --hl-panel: #1B2113; --hl-line: #5D7A2E;
+  --danger: #F08A80; --danger-soft: #3A1C18; --empty: #2A2C32; --m1: #3E5420; --m2: #7FB145; --m3: #B6F36B;
+}
+:root[data-look="night"] .pill, :root[data-look="night"] .fab, :root[data-look="night"] .fab kbd, :root[data-look="night"] .btn.primary, :root[data-look="night"] .btn.primary:hover:not(:disabled),
+:root[data-look="night"] .btn.reveal-btn, :root[data-look="night"] .btn.reveal-btn:hover:not(:disabled), :root[data-look="night"] .btn.reveal-btn kbd,
+:root[data-look="night"] .mc-opt.right .badge, :root[data-look="night"] .mc-opt.picked .badge, :root[data-look="night"] .dot-badge, :root[data-look="night"] .tab-add { color: #101114; }
+:root[data-look="night"] .hero { background: var(--panel); border: 1px solid var(--line); }
+:root[data-look="night"] .hero .hl { color: var(--accent); }
+:root[data-look="night"] .hero-bar span { background: var(--accent); }
+:root[data-look="night"] .toast.ok { background: #26331A; color: #C9F78F; }
+:root[data-look="night"] .fab { box-shadow: 0 6px 18px rgba(0, 0, 0, .5); }
+
+/* custom select arrow */
+select:not([multiple]) { -webkit-appearance: none; appearance: none; padding-right: 34px; cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8' fill='none' stroke='%23888' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1.5 1.5 6 6l4.5-4.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat; background-position: right 12px center; background-size: 12px 8px; }
+select.quiet { padding-right: 22px; background-position: right 4px center; }
+
+/* dialogs: dark scrim, pop in and out */
+#modal, #modal-out { background: rgba(10, 9, 8, .62); }
+#modal-out { position: fixed; inset: 0; display: grid; place-items: start center; padding: 6vh 16px; z-index: 50; overflow: hidden; pointer-events: none; }
+@keyframes scIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes scOut { to { opacity: 0; } }
+@keyframes drIn { from { opacity: 0; transform: translateY(8px) scale(.96); } to { opacity: 1; transform: none; } }
+@keyframes drOut { to { opacity: 0; transform: scale(.98); } }
+#modal { animation: scIn .2s linear; }
+#modal .modal-card { animation: drIn .24s cubic-bezier(.16, 1, .3, 1); }
+#modal-out { animation: scOut .13s linear forwards; }
+#modal-out .modal-card { animation: drOut .13s cubic-bezier(.4, 0, 1, 1) forwards; }
+
+/* toasts */
+@keyframes toastIn { from { opacity: 0; transform: translateY(12px) scale(.96); } to { opacity: 1; transform: none; } }
+@keyframes toastOut { to { opacity: 0; transform: translateY(8px) scale(.97); } }
+.toast { animation: toastIn .26s cubic-bezier(.2, .9, .3, 1.15); }
+.toast.out { animation: toastOut .16s ease-in forwards; }
+
+/* plus button: bounce on hover, press */
+.fab { transition: transform .45s cubic-bezier(.34, 1.56, .64, 1), background-color .25s, box-shadow .25s; }
+.fab:hover { transform: scale(1.07) rotate(90deg); box-shadow: 0 10px 28px rgba(0, 0, 0, .28); }
+.fab:active { transform: scale(.94); }
+.tab-add { transition: transform .3s cubic-bezier(.34, 1.56, .64, 1); }
+.tab-add:active { transform: scale(.92); }
+
+/* study: card slides in, options follow one by one, answer fades in */
+@keyframes mIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes cardIn { from { opacity: 0; transform: translateY(14px) scale(.985); } to { opacity: 1; transform: none; } }
+@keyframes pop { 0% { transform: scale(1); } 40% { transform: scale(1.03); } 100% { transform: scale(1); } }
+@keyframes shake { 0%, 100% { transform: none; } 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }
+.study-card.enter { animation: cardIn .3s cubic-bezier(.2, .8, .3, 1); }
+.study-card.enter .mc li { animation: mIn .3s cubic-bezier(.2, .8, .3, 1) both; }
+.study-card.enter .mc li:nth-child(2) { animation-delay: .04s; } .study-card.enter .mc li:nth-child(3) { animation-delay: .08s; }
+.study-card.enter .mc li:nth-child(4) { animation-delay: .12s; } .study-card.enter .mc li:nth-child(5) { animation-delay: .16s; }
+.answer, .feedback { animation: mIn .24s cubic-bezier(.2, .8, .3, 1); }
+.mc-opt.right { animation: pop .3s ease-out; }
+.mc-opt.wrong { animation: shake .28s ease-out; }
+.mc-opt, .grade, .btn, .tile, .card-row, .chip { transition: transform .15s, border-color .15s, background-color .15s, box-shadow .2s, color .15s; }
+.mc-opt:active:not(:disabled), .grade:active, .btn:active:not(:disabled) { transform: scale(.98); }
+.grade:hover { transform: translateY(-1px); }
+.tile:hover, .card-row:hover { transform: translateY(-1px); }
+.progress span { transition: width .45s cubic-bezier(.2, .8, .3, 1); }
+.segmented button, .pill-toggle button { transition: background-color .15s, color .15s, box-shadow .15s; }
+@media (prefers-reduced-motion: reduce) { #modal, #modal .modal-card, #modal-out, .toast, .fab, .study-card.enter, .answer, .feedback { animation: none !important; transition: none !important; } }

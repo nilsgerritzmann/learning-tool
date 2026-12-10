@@ -23,7 +23,7 @@ async function boot() {
   view().innerHTML = '<div class="loading"><span class="spin"></span> Loading your topics…</div>';
   await initPlatform();
   await store.init();
-  applyTheme(settings().theme);
+  applyTheme(settings().theme); applyLook(settings().look);
   store.onStatus(renderStatus);
   if (isWeb()) {
     platform.webFetch = () => !!AI.pageReader();
@@ -1313,6 +1313,9 @@ function drawStudy() {
       <div class="study-below">${below}</div>
       <div class="row center gap study-tools"><button class="linkish muted" id="edit-cur">Edit (E)</button><button class="linkish muted" id="susp-cur">Suspend</button><button class="linkish muted" id="reset-cur">Reset</button></div>
     </div>`;
+  { const sc = $('.study-card'); if (sc && s.enteredId !== card.id) { sc.classList.add('enter'); s.enteredId = card.id; }
+    const bar = $('.progress span'); if (bar && s.prevPct != null) { const to = bar.style.width; bar.style.width = `${s.prevPct}%`; requestAnimationFrame(() => requestAnimationFrame(() => { bar.style.width = to; })); }
+    s.prevPct = (s.done / Math.max(1, total)) * 100; }
   s.cardId = card.id;
   $('#reveal') && ($('#reveal').onclick = reveal);
   $('#continue') && ($('#continue').onclick = () => grade(isRight(card, s.chosen) ? Rating.Good : Rating.Again));
@@ -1592,10 +1595,18 @@ const MODE_HINT = {
   none: 'Nothing is written by AI. You can still add cards by hand.',
 };
 
+const LOOKS = [['classic', 'Classic'], ['soft', 'Soft'], ['night', 'Night']];
+function applyLook(l) {
+  const look = l === 'soft' || l === 'night' ? l : 'classic';
+  if (look === 'classic') delete document.documentElement.dataset.look; else document.documentElement.dataset.look = look;
+  try { localStorage.setItem('lt-look', look); } catch { /* private mode */ }
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', look === 'soft' ? '#5B5BD6' : look === 'night' ? '#101114' : '#1D3BD1');
+}
 function applyTheme(t) {
   const theme = t === 'light' || t === 'dark' ? t : 'auto';
   if (theme === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = theme;
   try { localStorage.setItem('lt-theme', theme); } catch { /* private mode */ }
+  if (document.documentElement.dataset.look) return;
   const dark = theme === 'dark' || (theme === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
   document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#0E1014' : '#1D3BD1');
 }
@@ -1605,7 +1616,7 @@ function renderSettings() {
   const near = (a, b) => Math.abs(a - b) < 0.001;
   // everything you can change lives in st; every change is saved a moment later
   const st = {
-    provider: s.provider, theme: s.theme, chain: s.chain.map((e) => ({ ...e })),
+    provider: s.provider, theme: s.theme, look: s.look, chain: s.chain.map((e) => ({ ...e })),
     claudeKey: s.claudeKey, claudeModel: s.claudeModel, ollamaModel: s.ollamaModel,
     dailyMaxMinutes: s.dailyMaxMinutes, newPerDay: s.newPerDay, targetRetention: s.targetRetention, masteryThreshold: s.masteryThreshold,
   };
@@ -1614,7 +1625,7 @@ function renderSettings() {
   const ui = { details: new Set(), suggest: !st.chain.length && st.provider === 'free', testing: false, note: '' };
   const clamp = (v, lo, hi, d) => (Number.isFinite(Number(v)) ? Math.min(hi, Math.max(lo, Number(v))) : d);
   const payload = () => ({
-    provider: st.provider, theme: st.theme,
+    provider: st.provider, theme: st.theme, look: st.look,
     chain: st.chain.map((e) => ({ ...e, key: String(e.key || '').trim(), base: String(e.base || '').trim(), model: String(e.model || '').trim() })),
     claudeKey: String(st.claudeKey || '').trim(), claudeModel: String(st.claudeModel || '').trim() || s.claudeModel, ollamaModel: String(st.ollamaModel || '').trim() || s.ollamaModel,
     dailyMaxMinutes: clamp(st.dailyMaxMinutes, 5, 600, 60), newPerDay: Math.round(clamp(st.newPerDay, 0, 500, 20)), targetRetention: clamp(st.targetRetention, 0.7, 0.97, 0.9), masteryThreshold: clamp(st.masteryThreshold, 0.5, 0.99, 0.9),
@@ -1730,7 +1741,8 @@ function renderSettings() {
         </div></details>`;
   };
   const drawTheme = () => {
-    $('#theme-body').innerHTML = `<div class="set-row set-line"><b>Theme</b><div class="segmented" role="radiogroup" aria-label="Theme">${THEMES.map(([v, l]) => `<button type="button" role="radio" aria-checked="${st.theme === v}" data-theme-set="${v}" class="${st.theme === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
+    $('#theme-body').innerHTML = `<div class="set-row set-line"><b>Theme</b><div class="segmented" role="radiogroup" aria-label="Theme">${THEMES.map(([v, l]) => `<button type="button" role="radio" aria-checked="${st.theme === v}" data-theme-set="${v}" class="${st.theme === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+      <div class="set-row set-line"><b>Look</b><div class="segmented" role="radiogroup" aria-label="Look">${LOOKS.map(([v, l]) => `<button type="button" role="radio" aria-checked="${(st.look || 'classic') === v}" data-look-set="${v}" class="${(st.look || 'classic') === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
   };
   drawAI(); drawLearn(); drawTheme();
 
@@ -1755,6 +1767,7 @@ function renderSettings() {
       inp.dispatchEvent(new Event('input', { bubbles: true })); return;
     }
     if (d.mode) { st.provider = d.mode; ui.note = ''; if (d.mode === 'free' && !st.chain.length) ui.suggest = true; drawAI(); await saveNow(); return; }
+    if (d.lookSet) { st.look = d.lookSet; applyLook(st.look); drawTheme(); await saveNow(); return; }
     if (d.themeSet) { st.theme = d.themeSet; applyTheme(st.theme); drawTheme(); await saveNow(); return; }
     if (d.learn) { st.targetRetention = LEARN[d.learn].r; st.masteryThreshold = LEARN[d.learn].m; drawLearn(); await saveNow(); return; }
     if (b.id === 'ai-add') { ui.suggest = !ui.suggest; drawAI(); return; }
