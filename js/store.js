@@ -250,6 +250,7 @@ export const DEFAULT_SETTINGS = {
   ollamaModel: 'llama3.1',
   theme: 'auto',              // 'auto' | 'light' | 'dark'
   dailyMaxMinutes: 60,
+  newPerDay: 20,              // new flashcards and questions together; reviews have no limit
   targetRetention: 0.9,
   masteryThreshold: 0.9,
   secondsNew: 40,

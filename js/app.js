@@ -297,7 +297,7 @@ function topicHero(t) {
     recent.length ? `Last 7 days: ${recent.length} answers · ${mins} min${recall == null ? '' : ` · ${pct(recall)} recalled`}` : '',
     lastMock ? `<a href="#exam-${t.id}">Last mock exam ${pct(lastMock.right / lastMock.n)}</a> · pass mark 70%` : '',
   ].filter(Boolean);
-  const parts = [p.dueToday && `${p.dueToday} review${p.dueToday === 1 ? '' : 's'}`, p.newToday && `${p.newToday} new`, p.scenariosToday && `${p.scenariosToday} scenario question${p.scenariosToday === 1 ? '' : 's'}`].filter(Boolean);
+  const parts = [p.dueToday && `${p.dueToday} review${p.dueToday === 1 ? '' : 's'}`, p.newToday && `${p.newToday} new`, p.scenariosToday && `${p.scenariosToday} question${p.scenariosToday === 1 ? '' : 's'}`].filter(Boolean);
   let main;
   if (dueNow) {
     main = `<h2>${dueNow} card${dueNow === 1 ? '' : 's'}<br><span class="hl">about ${Math.max(1, p.minutesToday)} min</span></h2>
@@ -1607,7 +1607,7 @@ function renderSettings() {
   const st = {
     provider: s.provider, theme: s.theme, chain: s.chain.map((e) => ({ ...e })),
     claudeKey: s.claudeKey, claudeModel: s.claudeModel, ollamaModel: s.ollamaModel,
-    dailyMaxMinutes: s.dailyMaxMinutes, targetRetention: s.targetRetention, masteryThreshold: s.masteryThreshold,
+    dailyMaxMinutes: s.dailyMaxMinutes, newPerDay: s.newPerDay, targetRetention: s.targetRetention, masteryThreshold: s.masteryThreshold,
   };
   const modes = isArtifact() ? [['builtin', 'Claude account'], ['none', 'Off']] : [['free', 'Free AIs'], ['claude', 'Paid API'], ...(isWeb() ? [] : [['ollama', 'Local model']]), ['none', 'Off']];
   if (!modes.some(([v]) => v === st.provider)) st.provider = 'none';
@@ -1617,7 +1617,7 @@ function renderSettings() {
     provider: st.provider, theme: st.theme,
     chain: st.chain.map((e) => ({ ...e, key: String(e.key || '').trim(), base: String(e.base || '').trim(), model: String(e.model || '').trim() })),
     claudeKey: String(st.claudeKey || '').trim(), claudeModel: String(st.claudeModel || '').trim() || s.claudeModel, ollamaModel: String(st.ollamaModel || '').trim() || s.ollamaModel,
-    dailyMaxMinutes: clamp(st.dailyMaxMinutes, 5, 600, 60), targetRetention: clamp(st.targetRetention, 0.7, 0.97, 0.9), masteryThreshold: clamp(st.masteryThreshold, 0.5, 0.99, 0.9),
+    dailyMaxMinutes: clamp(st.dailyMaxMinutes, 5, 600, 60), newPerDay: Math.round(clamp(st.newPerDay, 0, 500, 20)), targetRetention: clamp(st.targetRetention, 0.7, 0.97, 0.9), masteryThreshold: clamp(st.masteryThreshold, 0.5, 0.99, 0.9),
     geminiKey: '', oaiKey: '', // the list of free AIs replaces the two single keys of older versions
   });
   let timer = null, flashTimer = null;
@@ -1720,6 +1720,7 @@ function renderSettings() {
   const drawLearn = () => {
     const cur = Object.entries(LEARN).find(([, v]) => near(v.r, st.targetRetention) && near(v.m, st.masteryThreshold))?.[0] || 'custom';
     $('#learn-body').innerHTML = `
+      <div class="set-row set-line"><div><b>New per day</b><p class="sub">Flashcards and questions together. Reviews always all come.</p></div><div class="num"><input type="number" data-k="newPerDay" min="0" max="500" value="${esc(st.newPerDay)}" aria-label="New items per day"><span class="sub">new</span></div></div>
       <div class="set-row set-line"><div><b>Daily time</b><p class="sub">The plan warns you above this.</p></div><div class="num"><input type="number" data-k="dailyMaxMinutes" min="5" max="600" value="${esc(st.dailyMaxMinutes)}" aria-label="Daily time in minutes"><span class="sub">minutes</span></div></div>
       <div class="set-row"><div class="set-line"><div><b>Memory goal</b><p class="sub">${cur === 'custom' ? 'Your own values, set below.' : LEARN[cur].hint}</p></div>
         <div class="segmented" role="radiogroup" aria-label="Memory goal">${Object.entries(LEARN).map(([k, v]) => `<button type="button" role="radio" aria-checked="${cur === k}" data-learn="${k}" class="${cur === k ? 'on' : ''}">${v.label}</button>`).join('')}${cur === 'custom' ? '<button type="button" role="radio" aria-checked="true" class="on" disabled>Custom</button>' : ''}</div></div>

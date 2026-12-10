@@ -106,6 +106,12 @@ export function newIntroducedToday(topicId) {
   return all('reviews').filter((r) => r.topicId === topicId && r.wasNew && new Date(r.at).getTime() >= t0).length;
 }
 
+/** How many new items (flashcards and questions together) may still start today under the daily limit. Reviews have no limit. */
+export function newLeftToday(topicId) {
+  const limit = Math.max(0, Math.round(Number(settings().newPerDay ?? 20)));
+  return Math.max(0, limit - newIntroducedToday(topicId));
+}
+
 export function topicPlan(topic, now = new Date()) {
   const s = settings();
   const cards = all('cards').filter((c) => c.topicId === topic.id && isKnowledge(c));
@@ -146,10 +152,13 @@ export function topicPlan(topic, now = new Date()) {
   const projectedNew = newCards.length + drafts + estimatedMissing;
   const newPerDay = projectedNew ? Math.ceil(projectedNew / learningDays) : 0;
   const introduced = newIntroducedToday(topic.id);
-  const newToday = Math.max(0, Math.min(newCards.length, newPerDay - introduced));
+  const left = newLeftToday(topic.id);
+  const scQueue = scenarioQueue(topic, now, left);
+  const newQuestionsToday = scQueue.filter((id) => isNew(get('cards', id))).length;
+  const newToday = Math.max(0, Math.min(newCards.length, newPerDay - introduced, left - newQuestionsToday));
   const reviewsPerDay = Math.max(dueToday.length, avgFuture) + newPerDay * 1.5; // young cards return a few times in week 1
   const minutesPerDay = Math.ceil((newPerDay * secNew + reviewsPerDay * secReview) / 60);
-  const scenariosToday = scenarioQueue(topic, now).length;
+  const scenariosToday = scQueue.length;
   const minutesToday = Math.ceil((newToday * secNew + dueToday.length * secReview + scenariosToday * 45) / 60);
 
   let realistic = true, earliest = null, maxNewPerDay = null;
@@ -184,7 +193,7 @@ export function scenarioReady(conceptId) {
 export const NEW_SCENARIOS_PER_DAY = 5;
 
 /** Questions for today's session: due ones, every new question written from a module, and a few new scenario questions of ready concepts. */
-export function scenarioQueue(topic, now = new Date()) {
+export function scenarioQueue(topic, now = new Date(), budget = newLeftToday(topic.id)) {
   const eod = endOfDay(now).getTime();
   const qs = all('cards').filter((c) => c.topicId === topic.id && c.status === 'active' && isQuiz(c));
   const due = qs.filter((c) => !isNew(c) && new Date(c.srs.due).getTime() <= eod).sort((a, b) => new Date(a.srs.due) - new Date(b.srs.due));
@@ -197,7 +206,8 @@ export function scenarioQueue(topic, now = new Date()) {
   const fresh = qs.filter((c) => isNew(c) && !c.fromModule && (c.retry || (ready.has(c.conceptId) ? ready.get(c.conceptId) : ready.set(c.conceptId, scenarioReady(c.conceptId)).get(c.conceptId))))
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
     .slice(0, Math.max(0, NEW_SCENARIOS_PER_DAY - introduced));
-  return [...due, ...fromModule, ...fresh].map((c) => c.id);
+  // due questions always come; new ones only as far as the daily limit for new items allows
+  return [...due, ...[...fromModule, ...fresh].slice(0, Math.max(0, budget))].map((c) => c.id);
 }
 
 /** Concepts that are ready for scenario questions but have fewer than `min` of them. */
@@ -227,7 +237,7 @@ export function buildQueue(topic, now = new Date(), extraNew = 0) {
     if (j < fresh.length) base.push(fresh[j++].id);
   }
   // one scenario question after every 3 cards, the rest at the end
-  const sc = scenarioQueue(topic, now);
+  const sc = scenarioQueue(topic, now, newLeftToday(topic.id));
   const q = [];
   let k = 0;
   base.forEach((id, n) => { q.push(id); if ((n + 1) % 3 === 0 && k < sc.length) q.push(sc[k++]); });

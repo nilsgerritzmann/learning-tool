@@ -146,6 +146,31 @@ def main():
             check(n2 == 7 and '#study' not in page.url, 'a second module is added to training the same way')
             q = ev("""async (a) => { const S = await import('./js/store.js'); const P = await import('./js/plan.js'); const ids = P.buildQueue(S.get('topics', a.t)); return ids.filter((id) => S.get('cards', id).conceptId === a.c2).length; }""", ids)
             check(q >= 1, 'saved questions show up in the daily session')
+            # ---------- daily limit for new items; reviews are never cut ----------
+            lim = ev("""async () => {
+              const S = await import('./js/store.js'); const M = await import('./js/model.js'); const P = await import('./js/plan.js');
+              await S.saveSettings({ newPerDay: 5 });
+              const t = await M.createTopic({ name: 'Limit test', deadline: '2026-12-11' });
+              const c = await M.addConcept(t.id, null, 'Module A');
+              const qs = Array.from({ length: 7 }, (_, i) => ({ conceptId: c.id, front: 'LQ' + i, options: ['a', 'b', 'c', 'd'], correct: 0, explanation: 'x', fromModule: true }));
+              await M.addQuizQuestions(t.id, qs);
+              for (let i = 0; i < 4; i++) await M.addManualCard(c, { type: 'flashcard', front: 'LF' + i + '?', back: 'b' });
+              // three old cards that are due now
+              const past = new Date(Date.now() - 86400000).toISOString();
+              for (let i = 0; i < 3; i++) { const k = await M.addManualCard(c, { type: 'flashcard', front: 'DUE' + i + '?', back: 'b' }); await S.put('cards', { ...S.get('cards', k.id), srs: { ...S.get('cards', k.id).srs, state: 2, due: past, stability: 5, difficulty: 5, reps: 3, last_review: past } }); }
+              const q1 = P.buildQueue(S.get('topics', t.id));
+              const isDue = (id) => S.get('cards', id).front.startsWith('DUE');
+              const newIn = (q) => q.filter((id) => !isDue(id) && S.get('cards', id).srs.state === 0).length;
+              const new1 = newIn(q1);
+              // answer 3 new ones today: the limit leaves 2
+              const fresh = q1.filter((id) => !isDue(id)).slice(0, 3);
+              for (const id of fresh) await M.answerCard(id, 3, 5000);
+              const q2 = P.buildQueue(S.get('topics', t.id)).filter((id) => !fresh.includes(id) || new Date(S.get('cards', id).srs.due) <= new Date());
+              await S.saveSettings({ newPerDay: 20 });
+              return { total1: q1.length, due1: q1.filter(isDue).length, new1, new2: newIn(q2), due2: q2.filter(isDue).length };
+            }""")
+            check(lim['due1'] == 3 and lim['new1'] == 5, 'with a limit of 5, all 3 reviews and exactly 5 new items come (got %s)' % lim)
+            check(lim['new2'] == 2 and lim['due2'] == 3, 'after 3 new ones today, 2 new are left and the reviews still all come (got %s)' % lim)
             check(not errors, 'no console or page errors' + (': ' + '; '.join(errors[:3]) if errors else ''))
             browser.close()
     finally:
