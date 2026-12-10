@@ -716,3 +716,22 @@ select.quiet { width: auto; field-sizing: content; max-width: 320px; border: 0; 
 select.quiet:hover { color: var(--text); }
 .add-actions { margin-top: 2px; }
 @media (max-width: 560px) { .add-where { margin-left: 0; width: 100%; } select.quiet { max-width: 100%; } .add-actions .btn.primary { flex: 1; } }
+
+/* settings: flat, compact */
+.set-body.flat { background: none; border: 0; border-radius: 0; overflow: visible; }
+.set-body.flat .set-row { padding: 12px 0; flex-direction: row; align-items: center; justify-content: space-between; }
+.set-body.flat .set-row:first-child { border-top: 0; padding-top: 4px; }
+.set-body.flat .set-row b { font-weight: 500; }
+.step { display: inline-flex; align-items: center; gap: 2px; padding: 3px; background: var(--bg); border: 1px solid var(--line); border-radius: 11px; }
+.step button { font: 500 16px var(--font); width: 32px; height: 32px; border: 0; border-radius: 8px; background: transparent; color: var(--text2); cursor: pointer; }
+.step button:hover { background: var(--panel); color: var(--text); }
+.step input { width: 46px; text-align: center; border: 0; background: transparent; padding: 0; font: 600 14px var(--font); -moz-appearance: textfield; appearance: textfield; box-shadow: none; }
+.step input::-webkit-outer-spin-button, .step input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.step .unit { color: var(--muted); font-size: 12.5px; padding: 0 8px 0 2px; min-width: 28px; }
+.set-body.flat .fine { padding: 10px 0 0; border-top: 1px solid var(--line); }
+@media (max-width: 640px) { .set-body.flat .set-row.set-line { align-items: center; } }
+
+/* focus mode on phone: nothing may wobble */
+html:has(body.focus) { overflow-x: hidden; overscroll-behavior: none; }
+body.focus { overflow-x: hidden; overscroll-behavior: none; touch-action: pan-y; }
+body.focus #view { overflow-x: clip; }

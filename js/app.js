@@ -1639,12 +1639,12 @@ function renderSettings() {
         <div class="set-body" id="ai-body"></div>
       </section>
       <section class="set-sec">
-        <div class="set-head"><h2>Learning</h2><p>How much you study and how sure you want to be.</p></div>
-        <div class="set-body" id="learn-body"></div>
+        <div class="set-head"><h2>Learning</h2></div>
+        <div class="set-body flat" id="learn-body"></div>
       </section>
       <section class="set-sec">
         <div class="set-head"><h2>Appearance</h2></div>
-        <div class="set-body" id="theme-body"></div>
+        <div class="set-body flat" id="theme-body"></div>
       </section>
       ${isWeb() ? `<section class="set-sec"><div class="set-head"><h2>Sync</h2><p>Keep your cards the same on phone and computer.</p></div><div class="set-body pad" id="sync-panel"></div></section>` : ''}
       <section class="set-sec">
@@ -1719,19 +1719,18 @@ function renderSettings() {
   // ---- Learning and appearance ----
   const drawLearn = () => {
     const cur = Object.entries(LEARN).find(([, v]) => near(v.r, st.targetRetention) && near(v.m, st.masteryThreshold))?.[0] || 'custom';
-    $('#learn-body').innerHTML = `
-      <div class="set-row set-line"><div><b>New per day</b><p class="sub">Flashcards and questions together. Reviews always all come.</p></div><div class="num"><input type="number" data-k="newPerDay" min="0" max="500" value="${esc(st.newPerDay)}" aria-label="New items per day"><span class="sub">new</span></div></div>
-      <div class="set-row set-line"><div><b>Daily time</b><p class="sub">The plan warns you above this.</p></div><div class="num"><input type="number" data-k="dailyMaxMinutes" min="5" max="600" value="${esc(st.dailyMaxMinutes)}" aria-label="Daily time in minutes"><span class="sub">minutes</span></div></div>
-      <div class="set-row"><div class="set-line"><div><b>Memory goal</b><p class="sub">${cur === 'custom' ? 'Your own values, set below.' : LEARN[cur].hint}</p></div>
+    const step = (k, min, max, by, unit, label) => `<div class="set-row set-line"><b>${label}</b><div class="step"><button type="button" data-step="${-by}" data-for="${k}" aria-label="Less">−</button><input type="number" data-k="${k}" min="${min}" max="${max}" value="${esc(st[k])}" aria-label="${label}"><button type="button" data-step="${by}" data-for="${k}" aria-label="More">+</button><span class="unit">${unit}</span></div></div>`;
+    $('#learn-body').innerHTML = step('newPerDay', 0, 500, 5, 'new', 'New per day') + step('dailyMaxMinutes', 5, 600, 5, 'min', 'Daily time') + `
+      <div class="set-row set-line"><b title="${cur === 'custom' ? 'Your own values' : esc(LEARN[cur].hint)}">Memory goal</b>
         <div class="segmented" role="radiogroup" aria-label="Memory goal">${Object.entries(LEARN).map(([k, v]) => `<button type="button" role="radio" aria-checked="${cur === k}" data-learn="${k}" class="${cur === k ? 'on' : ''}">${v.label}</button>`).join('')}${cur === 'custom' ? '<button type="button" role="radio" aria-checked="true" class="on" disabled>Custom</button>' : ''}</div></div>
-        <details class="fine"><summary>Fine-tune</summary>
-          <div class="grid2 form">
-            <label>Target recall <input name="targetRetention" data-k="targetRetention" type="number" min="0.7" max="0.97" step="0.01" value="${esc(st.targetRetention)}"><span class="hint">0.90 means you should remember 90% when a card is due.</span></label>
-            <label>Mastery threshold <input name="masteryThreshold" data-k="masteryThreshold" type="number" min="0.5" max="0.99" step="0.01" value="${esc(st.masteryThreshold)}"><span class="hint">A concept counts as mastered when you would still recall its cards with this chance one week from now.</span></label>
-          </div></details></div>`;
+      <details class="fine"><summary>Fine-tune</summary>
+        <div class="grid2 form">
+          <label>Target recall <input name="targetRetention" data-k="targetRetention" type="number" min="0.7" max="0.97" step="0.01" value="${esc(st.targetRetention)}"></label>
+          <label>Mastery threshold <input name="masteryThreshold" data-k="masteryThreshold" type="number" min="0.5" max="0.99" step="0.01" value="${esc(st.masteryThreshold)}"></label>
+        </div></details>`;
   };
   const drawTheme = () => {
-    $('#theme-body').innerHTML = `<div class="set-row set-line"><div><b>Theme</b><p class="sub">Auto follows your device.</p></div><div class="segmented" role="radiogroup" aria-label="Theme">${THEMES.map(([v, l]) => `<button type="button" role="radio" aria-checked="${st.theme === v}" data-theme-set="${v}" class="${st.theme === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
+    $('#theme-body').innerHTML = `<div class="set-row set-line"><b>Theme</b><div class="segmented" role="radiogroup" aria-label="Theme">${THEMES.map(([v, l]) => `<button type="button" role="radio" aria-checked="${st.theme === v}" data-theme-set="${v}" class="${st.theme === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
   };
   drawAI(); drawLearn(); drawTheme();
 
@@ -1750,6 +1749,11 @@ function renderSettings() {
   root.addEventListener('click', async (e) => {
     const b = e.target.closest('button'); if (!b || b.disabled) return;
     const d = b.dataset;
+    if (d.step) {
+      const inp = $(`input[data-k="${d.for}"]`, root); const lo = Number(inp.min), hi = Number(inp.max);
+      inp.value = Math.min(hi, Math.max(lo, (Number(inp.value) || 0) + Number(d.step)));
+      inp.dispatchEvent(new Event('input', { bubbles: true })); return;
+    }
     if (d.mode) { st.provider = d.mode; ui.note = ''; if (d.mode === 'free' && !st.chain.length) ui.suggest = true; drawAI(); await saveNow(); return; }
     if (d.themeSet) { st.theme = d.themeSet; applyTheme(st.theme); drawTheme(); await saveNow(); return; }
     if (d.learn) { st.targetRetention = LEARN[d.learn].r; st.masteryThreshold = LEARN[d.learn].m; drawLearn(); await saveNow(); return; }
