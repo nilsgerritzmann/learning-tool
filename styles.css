@@ -837,6 +837,21 @@ select.quiet { padding-right: 22px; background-position: right 4px center; }
 @media (prefers-reduced-motion: reduce) { #modal, #modal .modal-card, #modal-out, .toast, .fab, .study-card.enter, .answer, .feedback { animation: none !important; transition: none !important; } }
 
 /* New topic dialog */
-#nt-name { font: 600 20px var(--font); padding: 14px 16px; }
-.nt-date { display: inline-flex; flex-direction: row; align-items: center; gap: 10px; color: var(--muted); font-size: 14px; margin: 0; }
-.nt-date input { width: auto; border: 0; background: var(--bg); padding: 7px 10px; font-size: 14px; border-radius: 10px; }
+
+
+
+
+/* New topic dialog: flat and compact */
+#nt-host { display: flex; flex-direction: column; gap: 14px; }
+#nt-host .page-head { display: flex; align-items: center; justify-content: space-between; margin: 0; }
+#nt-host .page-head h1 { font-size: 22px; margin: 0; }
+#nt-host #new-top { background: none; border: 0; padding: 0; }
+#nt-host #new-top .hint { display: none; }
+#nt-host .sec-head { font-size: 14px; margin: 6px 0 0; }
+#nt-host .sec-head .sub { display: none; }
+#nt-host .drops { gap: 10px; }
+#nt-host .drop { padding: 12px 14px; gap: 6px; border-radius: 12px; }
+#nt-host .drop h3 { font-size: 14px; margin: 0; }
+#nt-host .drop .sub { font-size: 12.5px; margin: 0; }
+#nt-host .newtop-go { margin-top: 2px; }
+#nt-host > .sub { font-size: 12.5px; margin: 0; }

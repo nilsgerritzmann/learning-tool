@@ -381,30 +381,14 @@ const BUCKETS = [
 let draft = null;
 const newDraft = () => ({ name: '', deadline: '', files: [], outline: null, reading: '' });
 
-/** New topic as a dialog, same size as the add dialog. Documents stay a second step on their own page. */
+/** New topic opens as a dialog with the full flow inside: documents, outline check, template. */
 function openNewTopic() {
-  const hasPl = all('topics').some((t) => t.name === 'PL-300 Power BI Data Analyst');
-  const box = modal(`<div class="add-sheet">
-    <div class="row between"><h2>New topic</h2><button class="icon" id="nt-close" title="Close">✕</button></div>
-    <input id="nt-name" name="name" placeholder="Name, for example Managerial Accounting" autocomplete="off" autofocus>
-    <div class="add-bar"><label class="nt-date">Exam date <input type="date" id="nt-date" aria-label="Exam date"></label></div>
-    <div class="row between gap add-actions">
-      <span class="row gap"><a href="#new" data-page class="linkish muted" id="nt-docs">From documents</a>${hasPl ? '' : '<button type="button" class="linkish muted" id="nt-pl">PL-300 template</button>'}</span>
-      <button class="btn primary" id="nt-go">Create topic</button>
-    </div></div>`, { wide: true });
-  const go_ = async () => {
-    const name = $('#nt-name', box).value.trim();
-    if (!name) { $('#nt-name', box).focus(); return toast('Give the topic a name first.'); }
-    const t = await M.createTopicFromOutline({ name, goal: '', deadline: $('#nt-date', box).value || '', outline: '' });
-    closeModal(); go(`#topic-${t.id}`);
-  };
-  $('#nt-go', box).onclick = go_;
-  $('#nt-name', box).onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); go_(); } };
-  $('#nt-close', box).onclick = closeModal;
-  $('#nt-docs', box).onclick = () => closeModal();
-  const pl = $('#nt-pl', box);
-  if (pl) pl.onclick = async () => { const t = await M.createPl300Topic(''); closeModal(); toast('PL-300 topic created. Set the exam date in the topic settings.'); go(`#topic-${t.id}`); };
+  if (!draft) draft = newDraft();
+  modal('<div id="nt-host"></div>', { wide: true });
+  renderNewTopic();
 }
+const paint = (html) => { const h = $('#nt-host'); (h || view()).innerHTML = html; };
+const redraw = () => ($('#nt-host') ? (draft?.outline ? renderOutlineCheck() : renderNewTopic()) : route());
 
 function renderNewTopic() {
   if (!draft) draft = newDraft();
@@ -419,8 +403,8 @@ function renderNewTopic() {
       <label class="btn small">Add files<input type="file" multiple accept="${ACCEPT}" data-add="${key}" hidden></label>
     </div>`;
   };
-  view().innerHTML = `
-    <header class="page-head"><h1>New topic</h1></header>
+  paint(`
+    <header class="page-head"><h1>New topic</h1>${$('#nt-host') ? '<button class="icon" id="nt-close" title="Close">✕</button>' : ''}</header>
     <form class="panel form" id="new-top">
       <div class="grid2">
         <label>Name <input name="name" required placeholder="e.g. Managerial Accounting" value="${esc(draft.name)}" autofocus></label>
@@ -435,7 +419,8 @@ function renderNewTopic() {
       <button class="btn" id="empty">Start empty</button>
       ${hasPl ? '' : '<button class="btn" id="use-pl">PL-300 template</button>'}
     </div>
-    <p class="sub">${n ? 'One cheap AI call reads the structure of these documents, not every word. You check the result before anything is created.' : 'No documents? Start empty and add material module by module as you go.'}</p>`;
+    <p class="sub">${n ? 'One cheap AI call reads the structure of these documents, not every word. You check the result before anything is created.' : 'No documents? Start empty and add material module by module as you go.'}</p>`);
+  $('#nt-close') && ($('#nt-close').onclick = closeModal);
 
   const form = () => Object.fromEntries(new FormData($('#new-top')));
   const keep = () => { const f = form(); draft.name = f.name || ''; draft.deadline = f.deadline || ''; };
@@ -444,16 +429,16 @@ function renderNewTopic() {
 
   const take = async (bucket, list) => {
     for (const file of list) {
-      draft.reading = `Reading ${file.name}…`; rerender();
+      draft.reading = `Reading ${file.name}…`; redraw();
       try {
         const src = await readFile(file, (i, total) => { draft.reading = `Reading ${file.name} · page ${i} of ${total}`; const el = $('.reading'); if (el) el.textContent = draft.reading; });
         draft.files.push({ ...src, bucket, uid: Math.random().toString(36).slice(2, 9) });
       } catch (err) { toast(err.message, { type: 'bad', ms: 6000 }); }
     }
-    draft.reading = ''; rerender();
+    draft.reading = ''; redraw();
   };
   $$('[data-add]').forEach((i) => (i.onchange = () => { const files = [...i.files]; i.value = ''; take(i.dataset.add, files); }));
-  $$('[data-drop-del]').forEach((b) => (b.onclick = () => { draft.files = draft.files.filter((f) => f.uid !== b.dataset.dropDel); rerender(); }));
+  $$('[data-drop-del]').forEach((b) => (b.onclick = () => { draft.files = draft.files.filter((f) => f.uid !== b.dataset.dropDel); redraw(); }));
   $$('.drop').forEach((d) => {
     d.ondragover = (e) => { e.preventDefault(); d.classList.add('over'); };
     d.ondragleave = () => d.classList.remove('over');
@@ -469,7 +454,7 @@ function renderNewTopic() {
     busy(e.target, true, 'Reading the structure…');
     try {
       draft.outline = await AI.buildOutline({ name: draft.name, sources: draft.files });
-      rerender();
+      redraw();
     } catch (err) { toast(err.message, { type: 'bad', ms: 7000 }); busy(e.target, false); }
   };
 }
@@ -480,15 +465,16 @@ function renderOutlineCheck() {
   const parts = draft.outline.length;
   const mods = draft.outline.reduce((a, p) => a + p.modules.length, 0);
   const withText = draft.files.filter((f) => f.kind !== 'image');
-  view().innerHTML = `
+  paint(`
     <header class="page-head"><div><p class="eyebrow">${esc(draft.name)}</p><h1>Check the learning path</h1>
       <p class="sub">${parts} parts and ${mods} modules, read from ${withText.length} document${withText.length === 1 ? '' : 's'}. Fix anything that is wrong. One line per entry, indent a line to put it inside the one above.</p></div></header>
     <div class="panel form">
       <textarea id="ol" rows="22" spellcheck="false">${esc(text)}</textarea>
       <div class="row gap wrap"><button class="btn primary" id="make">Create topic</button><button class="btn" id="again">Build it again</button><button class="btn" id="back">Back to the documents</button></div>
-    </div>`;
-  $('#back').onclick = () => { draft.outline = null; rerender(); };
-  $('#again').onclick = async (e) => { busy(e.target, true, 'Reading…'); try { draft.outline = await AI.buildOutline({ name: draft.name, sources: draft.files }); rerender(); } catch (err) { toast(err.message, { type: 'bad' }); busy(e.target, false); } };
+    </div>`);
+  $('#nt-close') && ($('#nt-close').onclick = closeModal);
+  $('#back').onclick = () => { draft.outline = null; redraw(); };
+  $('#again').onclick = async (e) => { busy(e.target, true, 'Reading…'); try { draft.outline = await AI.buildOutline({ name: draft.name, sources: draft.files }); redraw(); } catch (err) { toast(err.message, { type: 'bad' }); busy(e.target, false); } };
   $('#make').onclick = async (e) => {
     busy(e.target, true, 'Creating…');
     const d = draft;
