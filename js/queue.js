@@ -8,6 +8,7 @@ import * as M from './model.js';
 import * as AI from './ai.js';
 import * as PL from './pipeline.js';
 import { pageImage } from './localfiles.js';
+import { similarity } from './scriptcards.js';
 import { assignSections, assignByPages, piecesOf, allot, budgetFor, CAP } from './chunk.js';
 
 export { CAP };
@@ -219,6 +220,14 @@ async function writeWithPipeline(topic, concept) {
   }
   if (!get('concepts', concept.id)) return; // the section was deleted while its cards were written
   if (!cards.length) { await M.setGen(concept.id, { state: 'done', n: 0, open, at: nowIso() }); return; }
+  // a card that says about the same as one the topic already has (from another section) is marked for the check
+  const others = all('cards').filter((x) => x.topicId === topic.id && x.conceptId !== concept.id && x.status !== 'suspended' && P.isKnowledge(x))
+    .map((x) => ({ question: x.front, back: x.back, front: x.front }));
+  for (const c of cards) {
+    let best = null, bs = 0;
+    for (const o of others) { const v = similarity({ question: c.front, back: c.back }, o); if (v > bs) { bs = v; best = o; } }
+    if (best && bs >= 0.6) { c.similarTo = best.front.slice(0, 140); c.flags = [...(c.flags || []), 'similar']; }
+  }
   await M.addDrafts(concept, cards);
   await M.setGen(concept.id, { state: 'review', n: cards.length, open, at: nowIso() });
 }

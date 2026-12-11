@@ -903,3 +903,4 @@ label.btn { flex-direction: row; gap: 0; font-weight: 500; color: var(--text); }
 
 /* long German titles wrap instead of running off narrow screens */
 h1, h2, .page-head h1 { overflow-wrap: anywhere; hyphens: auto; }
+.rv-similar { color: var(--warn, #B54708); }

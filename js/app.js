@@ -614,7 +614,7 @@ function bindQueuePanel(t) {
 /** The check of one module: all cards in a list, all ticked, text editable in place. */
 const FLAG_TEXT = { derived: 'partly derived', corrected: 'corrected by the check', filled: 'added to close a gap', merged: 'merged' };
 const rvMarks = (cd) => {
-  const m = [cd.concept && `${ico('tag')}${esc(cd.concept)}`, ...(cd.flags || []).map((f) => FLAG_TEXT[f]).filter(Boolean).map(esc)].filter(Boolean);
+  const m = [cd.concept && `${ico('tag')}${esc(cd.concept)}`, ...(cd.flags || []).map((f) => FLAG_TEXT[f]).filter(Boolean).map(esc), cd.similarTo && `<span class="rv-similar" title="${esc(cd.similarTo)}">similar to a card you have: “${esc(cd.similarTo.slice(0, 60))}${cd.similarTo.length > 60 ? '…' : ''}”</span>`].filter(Boolean);
   return m.length ? `<div class="rv-marks">${m.join('<span>·</span>')}</div>` : '';
 };
 
