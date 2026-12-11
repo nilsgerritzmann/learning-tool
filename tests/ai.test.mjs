@@ -14,5 +14,9 @@ test('a limit without a wait rests the fixed time', () => {
 
 test('other errors do not rest', () => {
   assert.equal(restMs(new AIError('x', 'other')), 0);
-  assert.equal(restMs(new AIError('x', 'busy')), 90 * 1000);
+  assert.equal(restMs(new AIError('x', 'busy')), 60 * 1000);
+});
+
+test('too long is its own kind and does not rest', () => {
+  assert.equal(restMs(new AIError('x', 'toolong')), 0);
 });
