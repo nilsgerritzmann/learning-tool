@@ -8,7 +8,8 @@ import { pageIndex, readTree, checkTree } from './tree.js';
 
 /** kind: 'limit' | 'busy' | 'auth' | 'other'. The chain uses it to decide how long to leave an AI alone. */
 export class AIError extends Error {
-  constructor(message, kind = 'other') { super(message); this.kind = kind; }
+  // wait: seconds the service asked us to wait (from a 429 answer), when it said so
+  constructor(message, kind = 'other', wait = null) { super(message); this.kind = kind; this.wait = wait; }
 }
 
 // ---------- the free AIs ----------
@@ -111,8 +112,12 @@ async function callGemini(e, args, attempt = 0, model = null) {
   if (res.status === 429) {
     const wait = retryAfter(res, body);
     if (patient && !attempt && wait != null && wait <= 30) { await sleep(wait * 1000 + 500); return callGemini(e, args, 1, model); }
-    if (model !== GEMINI_FALLBACK) return callGemini(e, args, 0, GEMINI_FALLBACK); // the lighter model has its own free limit
-    throw new AIError(LIMIT_MSG('Gemini'), 'limit');
+    if (model !== GEMINI_FALLBACK) {
+      // the lighter model has its own free limit
+      try { return await callGemini(e, args, 0, GEMINI_FALLBACK); }
+      catch (err) { if (err instanceof AIError && err.kind === 'limit' && wait != null) err.wait = Math.min(err.wait ?? wait, wait); throw err; }
+    }
+    throw new AIError(LIMIT_MSG('Gemini'), 'limit', wait);
   }
   if (res.status === 503 || res.status === 500 || res.status === 529) {
     // overloaded: wait and retry, then switch to the lighter model once
@@ -165,7 +170,7 @@ async function callOai(e, { system, parts, maxTokens, json, patient = true, cap 
   if (res.status === 429) {
     const wait = retryAfter(res, body);
     if (patient && !attempt && wait != null && wait <= 30) { await sleep(wait * 1000 + 500); return again({}, 1); }
-    throw new AIError(LIMIT_MSG(name), 'limit');
+    throw new AIError(LIMIT_MSG(name), 'limit', wait);
   }
   if (res.status === 413) throw new AIError(`${name}: this request is too long for it. The next AI in the list takes it.`, 'other');
   if ((res.status === 503 || res.status === 502 || res.status === 500) && patient && attempt < 2) { await sleep(BUSY_WAITS[attempt] || 4000); return again({}, attempt + 1); }
@@ -193,6 +198,12 @@ export const health = new Map();
 const STATE_OF = { limit: 'limit', busy: 'busy', auth: 'auth' };
 const setHealth = (e, err) => health.set(e.id, err ? { state: STATE_OF[err.kind] || 'error', msg: err.message } : { state: 'ok', msg: '' });
 const REST_MS = { limit: 10 * 60 * 1000, auth: 10 * 60 * 1000, busy: 90 * 1000 };
+const SHORT_WAIT_MS = 65 * 1000; // a per-minute limit: wait for it instead of giving up
+/** How long to leave an AI alone after this error: as long as the service asked, else the fixed time. */
+export function restMs(err) {
+  if (err.kind === 'limit' && Number.isFinite(err.wait) && err.wait > 0) return err.wait * 1000 + 500;
+  return REST_MS[err.kind] || 0;
+}
 export const lastAnswer = { label: '', fellBack: false };
 export const forgetRests = () => resting.clear();
 /** AIs of the chain that are being left alone right now: [{ id, label, until, why }] */
@@ -201,7 +212,7 @@ export function restingList() {
   return activeChain().filter((e) => resting.get(e.id) > t).map((e) => ({ id: e.id, label: labelOf(e), until: resting.get(e.id), why: health.get(e.id)?.state || '' }));
 }
 
-async function runChain(args) {
+async function runChain(args, waited = false) {
   const all = activeChain();
   if (!all.length) throw new AIError('Add at least one free AI and its key in Settings first.');
   const now = Date.now();
@@ -222,15 +233,30 @@ async function runChain(args) {
       return text;
     } catch (err) {
       if (!(err instanceof AIError)) throw err;
-      if (REST_MS[err.kind]) resting.set(e.id, Date.now() + REST_MS[err.kind]);
+      const ms = restMs(err);
+      if (ms) resting.set(e.id, Date.now() + ms);
       setHealth(e, err);
       failures.push({ e, err });
     }
   }
-  if (failures.length === 1) throw failures[0].err;
-  const kinds = new Set(failures.map((f) => f.err.kind));
+  // An AI that is only held back by a per-minute limit is free again soon: wait for it once instead of stopping.
+  if (!waited) {
+    const t = Date.now();
+    const soon = all.map((e) => ({ e, until: resting.get(e.id) || 0 })).filter((x) => x.until > t && x.until - t <= SHORT_WAIT_MS).sort((a, b) => a.until - b.until)[0];
+    if (soon) {
+      await sleep(soon.until - t);
+      resting.delete(soon.e.id);
+      return runChain(args, true);
+    }
+  }
+  // AIs that were skipped because they are still resting belong in the message too
+  const skipped = all.filter((e) => !order.includes(e) && !failures.some((f) => f.e === e))
+    .map((e) => ({ e, err: new AIError(health.get(e.id)?.msg || LIMIT_MSG(labelOf(e)), health.get(e.id)?.state === 'busy' ? 'busy' : health.get(e.id)?.state === 'auth' ? 'auth' : 'limit') }));
+  const shown = [...failures, ...skipped];
+  if (shown.length === 1) throw shown[0].err;
+  const kinds = new Set(shown.map((f) => f.err.kind));
   const lead = kinds.size === 1 && kinds.has('limit') ? 'All your free AIs have reached their limit for now. They reset over time, usually within a day.' : 'None of your free AIs could answer.';
-  throw new AIError(`${lead} ${failures.map((f) => `${labelOf(f.e)}: ${f.err.message}`).join(' ')}`, kinds.size === 1 ? [...kinds][0] : 'other');
+  throw new AIError(`${lead} ${shown.map((f) => `${labelOf(f.e)}: ${f.err.message}`).join(' ')}`, kinds.size === 1 ? [...kinds][0] : 'other');
 }
 
 /** Tries every switched-on AI on its own, for the Test connection button. */
