@@ -904,3 +904,9 @@ label.btn { flex-direction: row; gap: 0; font-weight: 500; color: var(--text); }
 /* long German titles wrap instead of running off narrow screens */
 h1, h2, .page-head h1 { overflow-wrap: anywhere; hyphens: auto; }
 .rv-similar { color: var(--warn, #B54708); }
+
+/* practising past exam questions */
+.xq-q { font-size: 20px; line-height: 1.35; margin: 4px 0 6px; }
+.xq-cards { display: flex; flex-direction: column; gap: 10px; margin: 14px 0; max-height: 52vh; overflow: auto; }
+.xq-card { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: var(--bg); }
+.xq-card .card-q { font-weight: 600; margin-bottom: 6px; }

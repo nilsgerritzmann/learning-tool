@@ -232,7 +232,7 @@ function cardRecord(concept, c, status, origin) {
     type: c.type === 'mc' ? 'mc' : 'flashcard',
     front: c.front || '', back: c.back || '',
     options: c.type === 'mc' ? c.options : [], correct: c.type === 'mc' ? c.correct : 0,
-    explanation: c.explanation || '', image: c.image || '', concept: c.concept || '', flags: c.flags || [], ...(c.imageOnBack ? { imageOnBack: true } : {}), ...(c.similarTo ? { similarTo: c.similarTo } : {}),
+    explanation: c.explanation || '', image: c.image || '', concept: c.concept || '', flags: c.flags || [], ...(c.imageOnBack ? { imageOnBack: true } : {}), ...(c.similarTo ? { similarTo: c.similarTo } : {}), ...((c.questionIds || []).length ? { questionIds: c.questionIds } : {}),
     sourceIds: c.sourceIds || [], status, origin, srs: newSrs(), createdAt: now(),
   };
 }

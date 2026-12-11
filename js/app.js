@@ -1514,6 +1514,39 @@ function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.fl
 let quiz = null; // running mock exam
 const SEC_PER_Q = 90;
 
+/** Exam questions of a topic that the script answers. */
+const examQs = (t) => (t.examQuestions || []).filter((q) => q.inScript !== false && (q.moduleIds || []).length);
+
+/**
+ * Past exam questions one by one: the question, then the cards that answer it (the cards written for it,
+ * else the cards of its sections). Nothing is graded; it is a rehearsal for open questions.
+ */
+function practiseExamQuestions(t) {
+  const qs = examQs(t).slice().sort(() => Math.random() - 0.5);
+  let i = 0, shown = false;
+  const answerCards = (q) => {
+    const live = all('cards').filter((c) => c.topicId === t.id && c.status === 'active' && P.isKnowledge(c));
+    const direct = live.filter((c) => (c.questionIds || []).includes(q.qid));
+    return direct.length ? direct : live.filter((c) => q.moduleIds.includes(c.conceptId)).slice(0, 8);
+  };
+  const box = modal('<div id="xq"></div>', { wide: true });
+  const draw = () => {
+    const q = qs[i];
+    const cards = shown ? answerCards(q) : [];
+    $('#xq', box).innerHTML = `
+      <div class="row between"><p class="eyebrow">Question ${i + 1} of ${qs.length} · ${esc(q.doc || '')}</p><button class="icon" id="xq-close" title="Close" aria-label="Close">${ico('x')}</button></div>
+      <h2 class="xq-q">${esc(q.text)}</h2>
+      <p class="sub">${esc(q.moduleIds.map((id) => get('concepts', id)).filter(Boolean).map((c) => P.pathOf(c).slice(-2).join(' › ')).join(' · '))}</p>
+      ${shown ? (cards.length ? `<div class="xq-cards">${cards.map((c) => `<div class="xq-card"><div class="md card-q">${md(c.front)}</div><div class="md card-a">${md(c.back)}</div>${c.image ? `<img class="card-img" src="${esc(c.image)}" alt="">` : ''}</div>`).join('')}</div>` : '<p class="sub">No cards for this question yet. They come with the cards of its section.</p>') : ''}
+      <div class="nt-go">${shown ? '' : `<button class="btn primary" id="xq-show">${ico('check')}Show the answer</button>`}
+        <button class="btn ${shown ? 'primary' : 'ghost'}" id="xq-next" ${i + 1 < qs.length ? '' : 'disabled'}>${ico('arrow')}Next question</button></div>`;
+    $('#xq-close', box).onclick = closeModal;
+    $('#xq-show', box) && ($('#xq-show', box).onclick = () => { shown = true; draw(); });
+    $('#xq-next', box).onclick = () => { if (i + 1 < qs.length) { i++; shown = false; draw(); } };
+  };
+  draw();
+}
+
 function renderExam(topicId) {
   const topics = all('topics');
   const t = get('topics', topicId) || topics[0];
@@ -1531,8 +1564,10 @@ function renderExam(topicId) {
     <section class="stat-tiles">
       <div class="panel"><p class="sub">Questions available</p><p class="big">${pool}</p><p class="sub">from ${new Set(all('cards').filter((c) => P.isQuiz(c) && c.topicId === t.id && c.status === 'active').map((c) => c.conceptId)).size} modules</p></div>
       <div class="panel"><p class="sub">Last mock</p><p class="big">${mocks[0] ? pct(mocks[0].right / mocks[0].n) : '–'}</p><p class="sub">${mocks[0] ? `${mocks[0].right} of ${mocks[0].n} · ${fmtDate(mocks[0].at)}` : 'None taken yet'}</p></div>
-      <div class="panel tile-yellow"><p class="sub">Pass mark</p><p class="big">70%</p><p class="sub">PL-300 needs 700 of 1000 points</p></div>
+      ${t.template === 'pl300' ? '<div class="panel tile-yellow"><p class="sub">Pass mark</p><p class="big">70%</p><p class="sub">PL-300 needs 700 of 1000 points</p></div>'
+        : `<div class="panel tile-yellow"><p class="sub">Past exam questions</p><p class="big">${examQs(t).length}</p><p class="sub">${examQs(t).length ? 'Practise them below' : 'Add a past exam when you create a topic'}</p></div>`}
     </section>
+    ${examQs(t).length ? `<section class="panel"><div class="row between wrap gap"><div><h3>Past exam questions</h3><p class="sub">The questions of your past exams and catalogues. Answer in your head or on paper, then compare with your cards.</p></div><button class="btn primary" id="practise-exam">${ico('exam')}Practise</button></div></section>` : ''}
     <section class="panel exam-start">
       ${pool >= 5 ? `<div class="row gap wrap">
           <button class="btn primary big" id="start-full">Start · ${full} questions · ${Math.round((full * SEC_PER_Q) / 60)} min</button>
@@ -1541,6 +1576,7 @@ function renderExam(topicId) {
       ${AI.aiReady() && withCards.length ? `<p class="sub top-gap">${withCards.length} module${withCards.length === 1 ? ' has' : 's have'} cards. <button class="btn small" id="write-all">Write 3 more questions for each</button></p>` : ''}
     </section>
     ${mocks.length ? `<section class="panel"><h3>Earlier mocks</h3><ul class="mock-list">${mocks.map((m) => `<li><span>${fmtDate(m.at)}</span>${bar(m.right / m.n)}<b>${pct(m.right / m.n)}</b><span class="sub">${m.right} of ${m.n} · ${m.minutes} min</span></li>`).join('')}</ul></section>` : ''}`;
+  $('#practise-exam') && ($('#practise-exam').onclick = () => practiseExamQuestions(t));
   $('#start-full') && ($('#start-full').onclick = () => startExam(t.id, full));
   $('#start-short') && ($('#start-short').onclick = () => startExam(t.id, 10));
   $('#write-all') && ($('#write-all').onclick = async (e) => {

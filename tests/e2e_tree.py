@@ -189,6 +189,25 @@ def main():
             page.goto(BASE + '#review-' + s1['id'])
             page.wait_for_selector('.rv-row')
             check('Zeitraumbezogenheit' in page.inner_text('.rv-list') and 'added to close a gap' in page.inner_text('.rv-list'), 'the review shows concept and marks')
+            page.click('#rv-save')
+            time.sleep(0.8)
+            tid = ev("async () => (await import('./js/store.js')).all('topics')[0].id")
+            page.goto(BASE + '#exam-' + tid)
+            page.wait_for_selector('#practise-exam')
+            check('Past exam questions' in page.inner_text('#view') and 'PL-300' not in page.inner_text('#view'), 'the mock exam page offers the past exam questions, without the PL-300 pass mark')
+            page.click('#practise-exam')
+            page.wait_for_selector('#xq-show')
+            seen_q = []
+            for _ in range(2):
+                q = page.inner_text('.xq-q')
+                seen_q.append(q)
+                page.click('#xq-show')
+                txt = page.inner_text('#xq')
+                if 'Zeitraumbezogenheit' in q:
+                    check('Was steht auf Seite 3?' in txt, 'the answer shows the card written for this question')
+                if page.is_enabled('#xq-next'):
+                    page.click('#xq-next')
+            check(len(set(seen_q)) == 2 and not any('Solvency' in x for x in seen_q), f'only questions the script answers are practised ({seen_q})')
             check(not errors, f'no page errors {errors}')
             b.close()
     finally:
