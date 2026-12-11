@@ -12,15 +12,19 @@ Quellenarten, die das Tool unterscheidet
 - Altklausur oder Übungsklausur
 - Fragenkatalog oder Lernfragen
 
-Prüfungsmaterial (Klausuren, Fragenkataloge) ist das stärkste Signal für die Auswahl. In VM deckt Nils' Deck fast jede Lernfrage ab,
-übernimmt teils deren Formulierung und lässt Skriptinhalte ohne Bezug zu einer Frage weitgehend weg.
+Prüfungsmaterial (Klausuren, Fragenkataloge) ist das stärkste Signal für die Auswahl. In VM deckt Nils' Deck jede Lernfrage ab und
+übernimmt teils deren Formulierung. Es hat aber auch Karten ohne Prüfungsfrage, wenn das Skript einen Begriff, eine Kennzahl oder ein Prinzip
+erklärt (Lagebericht, Kostenquote, Nettoverzinsung, Reservequote, Abwicklungsergebnis, modifiziertes Nettoprinzip). Prüfungsmaterial setzt
+also Schwerpunkte, es ist keine Positivliste.
 
 Vorgehen, wenn Prüfungsmaterial vorliegt
 1. Jede Frage aus Klausur und Fragenkatalog wird einem Kapitel zugeordnet.
 2. Pro Frage gibt es mindestens eine Karte, deren Rückseite die Frage vollständig aus dem Skript beantwortet. Die Vorderseite darf die Formulierung der Frage übernehmen.
 3. Fragt die Prüfung nach einem Zweck oder einer Begründung ("Wieso ist es sinnvoll …?"), gehört die Antwort auf die Karte, auch wenn das Skript sie nur andeutet.
    Dann wird sie aus dem Skript abgeleitet und mit "(abgeleitet)" markiert.
-4. Skriptinhalte ohne Bezug zu einer Frage bekommen nur Karten, wenn sie Kernbegriffe oder zentrale Konzepte des Kapitels sind. Details, Gesetzesketten und Gliederungen entfallen.
+4. Skriptinhalte ohne Bezug zu einer Frage bekommen Karten, wenn sie Definitionen, Kennzahlen mit Formel, Prinzipien, Bestandteile (z. B. Anhang, Lagebericht)
+   oder zentrale Konzepte des Kapitels sind. Dass etwas nicht im Prüfungsmaterial steht, ist allein kein Grund zum Weglassen.
+   Details, Gesetzesketten, Gliederungen, Beispiele und Steuerungsprozesse ohne Prüfungsbezug entfallen.
 5. Rechenaufgaben in Klausuren erzeugen keine Rechenkarten. Sie zeigen aber, welche Formeln und Kennzahlen eine Karte brauchen.
 
 Ohne Prüfungsmaterial gelten nur die Regeln ab Abschnitt 1, und das Tool weist darauf hin, dass die Auswahl dann geschätzt ist.

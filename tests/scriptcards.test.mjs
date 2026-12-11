@@ -166,3 +166,9 @@ test('cards that answer the same question are a duplicate pair', () => {
   const cards = [{ card_key: 'a', question: 'Warum x?', back: 'eins', question_ids: ['q1'] }, { card_key: 'b', question: 'Wieso y?', back: 'zwei', question_ids: ['q1'] }];
   assert.equal(S.duplicatePairs(cards, 0.6).length, 1);
 });
+
+test('a marked slide left out only for not being asked counts as missing', () => {
+  const r = S.checkChapterCards([{ card_key: 'a', question: 'q', back: 'b', source_slides: [1] }], { keep: [1, 2, 3], from: 1, to: 3, notCovered: [{ slide: 2, reason: 'Im Fragenkatalog nicht abgefragt.' }, { slide: 3, reason: 'Unternehmensbeispiel' }] });
+  assert.deepEqual(r.missingSlides, [2]);
+  assert.ok(r.problems.some((p) => p.startsWith('Slide 2')));
+});

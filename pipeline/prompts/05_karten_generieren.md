@@ -21,7 +21,7 @@ Erzeuge die Karten für dieses Kapitel nach Regelwerk und im Stil der Beispielka
 Die Beispielkarten zeigen nur Stil und Aufbau von Frage und Rückseite. Ihre Inhalte gehören nicht zu diesem Kapitel und werden nicht übernommen.
 
 Pflichten
-1. Jede Folie aus der Eingabe steht in source_slides mindestens einer Karte oder in not_covered mit Grund. Folien ohne Karteninhalt laut Regelwerk (Gliederung, Orga, Unternehmensbeispiele, Statistiken, Rechenbeispiele, Literatur usw.) gehören mit Grund in not_covered.
+1. Jede Folie aus der Eingabe steht in source_slides mindestens einer Karte oder in not_covered mit Grund. Folien ohne Karteninhalt laut Regelwerk (Gliederung, Orga, Unternehmensbeispiele, Statistiken, Rechenbeispiele, Literatur usw.) gehören mit Grund in not_covered. "Nicht im Prüfungsmaterial abgefragt" ist kein Grund. Die Folien hier sind schon als Karteninhalt ausgewählt.
 2. Jede Frage steht in question_ids mindestens einer Karte, deren Rückseite die Frage vollständig beantwortet. Mehrteilige Fragen werden in allen Teilen beantwortet.
 3. Die Vorderseite darf die Formulierung einer Prüfungsfrage übernehmen. Wenn die Frage einen konkreten Fall enthält, formulierst du sie allgemein.
 4. Fragt eine Prüfungsfrage nach Zweck, Vorteil oder Begründung und das Skript sagt es nicht ausdrücklich, leitest du die Antwort aus dem Skript ab, kennzeichnest die Zeile mit "(abgeleitet)" und setzt derived = true.

@@ -233,6 +233,10 @@ export function keepSlides(list, questions = [], from = -Infinity, to = Infinity
 
 const lines = (s) => String(s || '').split('\n').map((l) => l.trim()).filter(Boolean);
 
+const NOT_ASKED = /abgefragt|fragenkatalog|klausur|prüfung|pruefung|lernfrage|exam|not asked/i;
+// a reason that also names a skip category of the rulebook stands on its own
+const SKIP_KIND = /beispiel|gliederung|agenda|statistik|chart|rechen|literatur|organisator|zitat|wiederhol|recap|titel|example|outline/i;
+
 /**
  * Check the cards of one chapter. keep: slide numbers that need a card. qids: questions of this chapter.
  * notCovered: [{slide, reason}] the AI gave for slides it left out on purpose.
@@ -263,7 +267,12 @@ export function checkChapterCards(cards, { keep = [], qids = [], from = 1, to = 
     if (f && fronts.has(f)) problems.push(`Cards ${fronts.get(f)} and ${name} ask the same question.`);
     fronts.set(f, name);
   });
-  const left = new Set(notCovered.map((x) => x.slide));
+  // "not asked in the exam" is no reason to drop a slide that was marked for a card (Nils' decks have cards for
+  // key figures and definitions without an exam question); such slides count as missing
+  const keepSet = new Set(keep);
+  const examOnly = notCovered.filter((x) => keepSet.has(x.slide) && NOT_ASKED.test(x.reason || '') && !SKIP_KIND.test(x.reason || ''));
+  for (const x of examOnly) problems.push(`Slide ${x.slide} was left out because it is not asked in the exam material. That is no reason here: the slide was marked for a card. Put it on a card.`);
+  const left = new Set(notCovered.filter((x) => !examOnly.includes(x)).map((x) => x.slide));
   const missingSlides = keep.filter((s) => !covered.has(s) && !left.has(s));
   const missingQids = qids.filter((q) => !answered.has(q));
   if (missingSlides.length) problems.push(`These slides are in no card's source_slides and not in not_covered: ${missingSlides.join(', ')}.`);
