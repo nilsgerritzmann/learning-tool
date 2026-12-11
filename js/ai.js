@@ -6,7 +6,7 @@ import { profileBlock, normalizeQuestions, cleanProfile } from './exam.js';
 import { checkCards, checkQuestions, keepGood, problemList } from './quality.js';
 import { pageIndex, readTree, checkTree } from './tree.js';
 
-/** kind: 'limit' | 'busy' | 'auth' | 'toolong' | 'other'. The chain uses it to decide how long to leave an AI alone. */
+/** kind: 'limit' | 'busy' | 'auth' | 'skip' | 'other'. skip: this AI cannot take this request (too long, has pictures), another one can. The chain uses it to decide how long to leave an AI alone. */
 export class AIError extends Error {
   // wait: seconds the service asked us to wait (from a 429 answer), when it said so
   constructor(message, kind = 'other', wait = null) { super(message); this.kind = kind; this.wait = wait; }
@@ -107,7 +107,7 @@ async function callGemini(e, args, attempt = 0, model = null) {
       headers: { 'content-type': 'application/json', 'x-goog-api-key': e.key },
       body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: user }], generationConfig, ...(tools ? { tools } : {}) }),
     });
-  } catch { throw new AIError(NOT_REACHED('Gemini'), 'other'); }
+  } catch { throw new AIError(NOT_REACHED('Gemini'), 'busy'); }
   const body = await res.json().catch(() => ({}));
   if (res.status === 429) {
     const wait = retryAfter(res, body);
@@ -133,7 +133,7 @@ async function callGemini(e, args, attempt = 0, model = null) {
   if (!text) {
     if (body.promptFeedback?.blockReason || cand?.finishReason === 'SAFETY') throw new AIError('Gemini declined this request. Change the material and try again.', 'other');
     if (cand?.finishReason === 'MAX_TOKENS') throw new AIError('Gemini ran out of room for the answer. Try again with less material.', 'other');
-    throw new AIError('Gemini gave no answer. Try again.', 'other');
+    throw new AIError('Gemini gave no answer. Try again.', 'busy');
   }
   return whole ? { text, body } : text;
 }
@@ -155,7 +155,7 @@ async function callOai(e, { system, parts, maxTokens, json, patient = true, cap 
       headers: { 'content-type': 'application/json', authorization: `Bearer ${e.key}` },
       body: JSON.stringify(payload),
     });
-  } catch { throw new AIError(NOT_REACHED(name), 'other'); }
+  } catch { throw new AIError(NOT_REACHED(name), 'busy'); }
   const body = await res.json().catch(() => ({}));
   const msg = body?.error?.message || res.statusText;
   // Free tiers count the answer room (max_tokens) against the tokens per minute. A long prompt can ask for more than
@@ -165,25 +165,25 @@ async function callOai(e, { system, parts, maxTokens, json, patient = true, cap 
     const limit = Number(tpm[1]), asked = Number(tpm[2]);
     const room = limit - (asked - payload.max_tokens) - 300;
     if (room >= Math.min(3000, maxTokens)) return again({ cap: room }, attempt);
-    throw new AIError(`${name}: this request is too long for its free per-minute limit. The next AI in the list takes it.`, 'toolong');
+    throw new AIError(`${name}: this request is too long for its free per-minute limit. The next AI in the list takes it.`, 'skip');
   }
   if (res.status === 429) {
     const wait = retryAfter(res, body);
     if (patient && !attempt && wait != null && wait <= 30) { await sleep(wait * 1000 + 500); return again({}, 1); }
     throw new AIError(LIMIT_MSG(name), 'limit', wait);
   }
-  if (res.status === 413) throw new AIError(`${name}: this request is too long for it. The next AI in the list takes it.`, 'toolong');
+  if (res.status === 413) throw new AIError(`${name}: this request is too long for it. The next AI in the list takes it.`, 'skip');
   if ((res.status === 503 || res.status === 502 || res.status === 500) && patient && attempt < 2) { await sleep(BUSY_WAITS[attempt] || 4000); return again({}, attempt + 1); }
   if (res.status === 503 || res.status === 502 || res.status === 500) throw new AIError(`${name} is overloaded right now. Try again in a few minutes.`, 'busy');
   if (res.status === 400 && !attempt && (json || hasImages)) {
     // some models refuse JSON mode or images: try once more as plain text
-    if (hasImages && /image|vision|multimodal|content/i.test(msg)) throw new AIError(`${name} (${e.model}) cannot read screenshots. Paste the text instead, or use Gemini for screenshots.`, 'other');
+    if (hasImages && /image|vision|multimodal|content/i.test(msg)) throw new AIError(`${name} (${e.model}) cannot read screenshots. Paste the text instead, or use Gemini for screenshots.`, 'skip');
     return again({ json: false }, 1);
   }
   if (res.status === 401 || res.status === 403) throw new AIError(keyHelp(e.preset, e.key, name), 'auth');
   if (!res.ok) throw new AIError(`${name} error ${res.status}: ${msg}`, 'other');
   const text = body.choices?.[0]?.message?.content || '';
-  if (!text) throw new AIError(`${name} gave no answer. Try again.`, 'other');
+  if (!text) throw new AIError(`${name} gave no answer. Try again.`, 'busy');
   return text;
 }
 
@@ -196,7 +196,7 @@ const resting = new Map(); // entry id -> time until which it is skipped
 /** What the last request to each AI showed: id -> { state: 'ok' | 'limit' | 'busy' | 'auth' | 'error', msg } */
 export const health = new Map();
 const STATE_OF = { limit: 'limit', busy: 'busy', auth: 'auth' };
-const setHealth = (e, err) => health.set(e.id, err && err.kind !== 'toolong' ? { state: STATE_OF[err.kind] || 'error', msg: err.message } : { state: 'ok', msg: '' });
+const setHealth = (e, err) => health.set(e.id, err && err.kind !== 'skip' ? { state: STATE_OF[err.kind] || 'error', msg: err.message } : { state: 'ok', msg: '' });
 const REST_MS = { limit: 10 * 60 * 1000, auth: 10 * 60 * 1000, busy: 60 * 1000 };
 const SHORT_WAIT_MS = 65 * 1000; // a per-minute limit: wait for it instead of giving up
 /** How long to leave an AI alone after this error: as long as the service asked, else the fixed time. */
@@ -220,8 +220,13 @@ async function runChain(args, waited = false) {
   if (!order.length) order = all; // all are resting: try them anyway
   if (args.parts.some((p) => p.type === 'image')) {
     // screenshots go to the AIs that can read them first
+    // screenshots only go to the AIs that can read them; the others would just say no
     const sees = order.filter((e) => presetOf(e).kind === 'gemini');
-    order = [...sees, ...order.filter((e) => !sees.includes(e))];
+    if (sees.length) order = sees;
+    else {
+      const any = all.filter((e) => presetOf(e).kind === 'gemini');
+      if (any.length) order = any; // the one that can read them is resting: try it anyway
+    }
   }
   const failures = [];
   for (let i = 0; i < order.length; i++) {
@@ -254,8 +259,8 @@ async function runChain(args, waited = false) {
     .map((e) => ({ e, err: new AIError(health.get(e.id)?.msg || LIMIT_MSG(labelOf(e)), health.get(e.id)?.state === 'busy' ? 'busy' : health.get(e.id)?.state === 'auth' ? 'auth' : 'limit') }));
   const shown = [...failures, ...skipped];
   if (shown.length === 1) throw shown[0].err;
-  // "too long for this AI" only says why that one stepped aside; the others decide whether to wait or stop
-  const deciding = shown.some((f) => f.err.kind !== 'toolong') ? shown.filter((f) => f.err.kind !== 'toolong') : shown;
+  // "cannot take this request" (skip) only says why that one stepped aside; the others decide whether to wait or stop
+  const deciding = shown.some((f) => f.err.kind !== 'skip') ? shown.filter((f) => f.err.kind !== 'skip') : shown;
   const kinds = new Set(deciding.map((f) => f.err.kind));
   const lead = kinds.size === 1 && kinds.has('limit') ? 'All your free AIs have reached their limit for now. They reset over time, usually within a day.' : 'None of your free AIs could answer.';
   throw new AIError(`${lead} ${shown.map((f) => (f.err.message.startsWith(`${labelOf(f.e)}`) ? f.err.message : `${labelOf(f.e)}: ${f.err.message}`)).join(' ')}`, kinds.size === 1 ? [...kinds][0] : 'other');

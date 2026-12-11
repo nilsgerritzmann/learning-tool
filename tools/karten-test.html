@@ -92,6 +92,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 const KEY = 'lt-pipeline-job';
 const FILES_KEY = 'lt-pipeline-files'; // the script PDFs of the last run, kept in the browser so Weiter works after a reload
 let job = null, library = null, running = false, autoTimer = null;
+let saves = 0, tries = { at: -1, n: 0 }; // other errors in a row without a saved step in between
 
 await initPlatform();
 await store.init();
@@ -100,7 +101,7 @@ try { const saved = localStorage.getItem(KEY); if (saved) { job = JSON.parse(sav
 
 function setStatus(t, bad = false) { $('#status').innerHTML = `<span style="color:${bad ? 'var(--bad)' : 'inherit'}">${esc(t)}</span>`; }
 function addLog(m) { const el = $('#log'); el.textContent += m + '\n'; el.scrollTop = el.scrollHeight; }
-async function save(j) { try { localStorage.setItem(KEY, JSON.stringify(j)); } catch (e) { addLog('Zwischenstand zu groß für den Browserspeicher. Lauf als JSON speichern nutzen.'); } showJob(); }
+async function save(j) { saves++; try { localStorage.setItem(KEY, JSON.stringify(j)); } catch (e) { addLog('Zwischenstand zu groß für den Browserspeicher. Lauf als JSON speichern nutzen.'); } showJob(); }
 
 function parseRange(t) {
   return String(t || '').split(',').map((x) => x.trim()).filter(Boolean).map((x) => { const [a, b] = x.split(/[-–]/).map((v) => parseInt(v, 10)); return { a, b: b || a }; }).filter((r) => r.a > 0 && r.b >= r.a);
@@ -148,7 +149,7 @@ async function readAll() {
 function autoResume(e) {
   clearInterval(autoTimer);
   const rest = AI.restingList().map((r) => r.until);
-  const at = e.kind === 'busy' ? Date.now() + 60000 : (rest.length ? Math.min(...rest) : Date.now() + 10 * 60000) + 1000;
+  const at = !['busy', 'limit'].includes(e.kind) ? Date.now() + 60000 : e.kind === 'busy' ? Date.now() + 60000 : (rest.length ? Math.min(...rest) : Date.now() + 10 * 60000) + 1000;
   const tick = () => {
     const s = Math.max(0, Math.round((at - Date.now()) / 1000));
     if (s <= 0) { clearInterval(autoTimer); autoTimer = null; go(false); return; }
@@ -190,7 +191,10 @@ async function go(fresh) {
   } catch (e) {
     addLog(`${['limit', 'busy'].includes(e?.kind) ? 'Pause' : 'Abbruch'}: ${e.message}`);
     console.error(e);
-    if (['limit', 'busy'].includes(e?.kind)) setTimeout(() => autoResume(e), 0);
+    // other errors (an answer that could not be read, a passing hiccup) get three more tries while nothing moves
+    if (tries.at !== saves) tries = { at: saves, n: 0 };
+    const again = e?.kind !== 'auth' && job && !['limit', 'busy'].includes(e?.kind) && ++tries.n <= 3;
+    if (['limit', 'busy'].includes(e?.kind) || again) setTimeout(() => autoResume(e), 0);
     else setStatus(e?.kind === 'auth' ? `Pausiert: ${e.message} Schlüssel prüfen, dann auf Weiter tippen.` : `Fehler: ${e.message}`, true);
   } finally {
     running = false; $('#start').disabled = false; $('#resume').disabled = !job || job.stage === 'done';

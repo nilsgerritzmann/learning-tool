@@ -17,6 +17,6 @@ test('other errors do not rest', () => {
   assert.equal(restMs(new AIError('x', 'busy')), 60 * 1000);
 });
 
-test('too long is its own kind and does not rest', () => {
-  assert.equal(restMs(new AIError('x', 'toolong')), 0);
+test('a step-aside is its own kind and does not rest', () => {
+  assert.equal(restMs(new AIError('x', 'skip')), 0);
 });
