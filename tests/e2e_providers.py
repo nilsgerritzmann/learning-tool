@@ -74,6 +74,8 @@ def oai(route):
         return err429(route)
     if req.headers.get('authorization') != 'Bearer gsk_test':
         return route.fulfill(status=401, content_type='application/json', headers=CORS, body=json.dumps({'error': {'message': 'Invalid API Key'}}))
+    if 'TOO-BIG-FOR-TPM' in user and 2500 + body.get('max_tokens', 0) > 8000:
+        return route.fulfill(status=413, content_type='application/json', headers=CORS, body=json.dumps({'error': {'message': 'Request too large for model `openai/gpt-oss-120b` on tokens per minute (TPM): Limit 8000, Requested ' + str(2500 + body['max_tokens']) + ', please reduce your message size and try again.'}}))
     if body.get('response_format') and 'REJECT-JSON-MODE' in user:
         return route.fulfill(status=400, content_type='application/json', headers=CORS, body=json.dumps({'error': {'message': 'response_format is not supported'}}))
     out = json.dumps({'cards': [{'front': 'Groq card?', 'back': 'From the OpenAI-compatible API.'}]}) if 'cards' in body['messages'][0]['content'] or 'flashcards' in body['messages'][0]['content'] else 'OK'
@@ -233,6 +235,17 @@ def main():
             check(g[0]['url'] == 'https://api.groq.com/openai/v1/chat/completions' and g[0]['auth'] == 'Bearer gsk_test', 'Groq call goes to the chat endpoint with the key')
             check(g[0]['body'].get('response_format') == {'type': 'json_object'} and 'response_format' not in g[1]['body'], 'falls back to plain text when JSON mode is refused')
             check(res and res[0]['front'] == 'Groq card?', 'cards come back through Groq')
+
+            # ---------- a request too long for Groq's minute limit is asked again with less answer room ----------
+            calls.clear()
+            ev("async () => { (await import('./js/ai.js')).forgetRests(); }")
+            mode['gfail'] = 'limit'
+            res = ev("""async () => { const AI = await import('./js/ai.js');
+              return AI.makeCards({ topic: { name: 'Finance' }, path: ['Capital'], concept: { title: 'WACC' }, text: 'TOO-BIG-FOR-TPM material', depth: 'core' }); }""")
+            mode['gfail'] = None
+            g = [c for c in calls if c['who'] == 'oai']
+            check(len(g) == 2 and g[1]['body']['max_tokens'] < g[0]['body']['max_tokens'] and g[1]['body']['max_tokens'] >= 3000, f'too long for the minute limit: asked again with less room ({[x["body"]["max_tokens"] for x in g]})')
+            check(res and res[0]['front'] == 'Groq card?', 'the smaller request works')
 
             # ---------- the chain: switch on limit, rest, order ----------
             ev("async () => { (await import('./js/ai.js')).forgetRests(); }")

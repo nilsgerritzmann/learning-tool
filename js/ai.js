@@ -125,15 +125,15 @@ async function callGemini(e, args, attempt = 0, model = null) {
 }
 
 // Any OpenAI-compatible API: Groq, OpenRouter, Cerebras and others
-async function callOai(e, { system, parts, maxTokens, json, patient = true }, attempt = 0) {
+async function callOai(e, { system, parts, maxTokens, json, patient = true, cap = 0 }, attempt = 0) {
   const name = labelOf(e);
   const hasImages = parts.some((p) => p.type === 'image');
   const content = hasImages
     ? parts.map((p) => (p.type === 'image' ? { type: 'image_url', image_url: { url: p.dataUrl } } : { type: 'text', text: p.text }))
     : parts.map((p) => p.text).join('\n\n');
-  const payload = { model: e.model, max_tokens: maxTokens + 4000, temperature: json ? 0.4 : 0.6, messages: [{ role: 'system', content: system }, { role: 'user', content }] };
+  const payload = { model: e.model, max_tokens: cap || maxTokens + 4000, temperature: json ? 0.4 : 0.6, messages: [{ role: 'system', content: system }, { role: 'user', content }] };
   if (json) payload.response_format = { type: 'json_object' };
-  const again = (over, n) => callOai(e, { system, parts, maxTokens, json, patient, ...over }, n);
+  const again = (over, n) => callOai(e, { system, parts, maxTokens, json, patient, cap, ...over }, n);
   let res;
   try {
     res = await fetch(`${e.base.replace(/\/$/, '')}/chat/completions`, {
@@ -144,11 +144,21 @@ async function callOai(e, { system, parts, maxTokens, json, patient = true }, at
   } catch { throw new AIError(NOT_REACHED(name), 'other'); }
   const body = await res.json().catch(() => ({}));
   const msg = body?.error?.message || res.statusText;
+  // Free tiers count the answer room (max_tokens) against the tokens per minute. A long prompt can ask for more than
+  // the minute allows ("Limit 8000, Requested 21000"): ask once more with less room, if what is left is still enough.
+  const tpm = (res.status === 413 || res.status === 429) && /tokens per minute|TPM|too large/i.test(msg) ? msg.match(/Limit\s*:?\s*(\d+)[^\d]+Requested\s*:?\s*(\d+)/i) : null;
+  if (tpm && !cap) {
+    const limit = Number(tpm[1]), asked = Number(tpm[2]);
+    const room = limit - (asked - payload.max_tokens) - 300;
+    if (room >= Math.min(3000, maxTokens)) return again({ cap: room }, attempt);
+    throw new AIError(`${name}: this request is too long for its free per-minute limit. The next AI in the list takes it.`, 'other');
+  }
   if (res.status === 429) {
     const wait = retryAfter(res, body);
     if (patient && !attempt && wait != null && wait <= 30) { await sleep(wait * 1000 + 500); return again({}, 1); }
     throw new AIError(LIMIT_MSG(name), 'limit');
   }
+  if (res.status === 413) throw new AIError(`${name}: this request is too long for it. The next AI in the list takes it.`, 'other');
   if ((res.status === 503 || res.status === 502 || res.status === 500) && patient && attempt < 2) { await sleep(BUSY_WAITS[attempt] || 4000); return again({}, attempt + 1); }
   if (res.status === 503 || res.status === 502 || res.status === 500) throw new AIError(`${name} is overloaded right now. Try again in a few minutes.`, 'busy');
   if (res.status === 400 && !attempt && (json || hasImages)) {

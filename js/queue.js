@@ -165,7 +165,22 @@ async function ensureExamQuestions(topic) {
   const idOf = new Map([...keyOf].map(([id, k]) => [k, id]));
   const list = qs.map((q) => ({ ...q, moduleIds: q.moduleKeys.map((k) => idOf.get(k)).filter(Boolean) }));
   await M.updateTopic(topic.id, { examQuestions: list });
+  await autoProfile(topic.id, exams);
   return list;
+}
+
+/** A topic with exams but no exam profile gets one written once, so mock exams and questions follow the real exam. */
+async function autoProfile(topicId, exams) {
+  const t = get('topics', topicId);
+  if (!t || (t.examProfile?.text || '').trim() || t.profileTried) return;
+  try {
+    const text = exams.map((e) => `--- ${e.title} ---\n${e.text}`).join('\n\n');
+    const prof = await AI.makeExamProfile({ topic: t, text });
+    await M.setExamProfile(topicId, { text: prof, sources: exams.map((e) => e.title) });
+    await M.updateTopic(topicId, { profileTried: true });
+  } catch (err) {
+    if (!['limit', 'busy'].includes(err?.kind)) await M.updateTopic(topicId, { profileTried: true });
+  }
 }
 
 async function writeWithPipeline(topic, concept) {

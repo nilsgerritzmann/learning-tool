@@ -22,6 +22,7 @@ export async function updateTopic(id, patch) {
 /** Save the exam profile of a topic. An empty text switches the profile off (and stops the PL-300 starter from coming back). */
 export async function setExamProfile(id, { text, sources }) {
   const t = get('topics', id);
+  if (!t) return null;
   const prev = t.examProfile || {};
   return put('topics', { ...t, examProfile: { text: (text || '').trim(), sources: sources ?? prev.sources ?? [], updatedAt: now() } });
 }
