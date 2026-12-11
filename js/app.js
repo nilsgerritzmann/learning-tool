@@ -573,7 +573,7 @@ function queuePanel(t) {
     const g = c.gen, st = g.state;
     const line = {
       review: `${g.n || Q.draftsOf(c.id).length} cards ready to check`,
-      running: 'Writing cards…',
+      running: g.step ? `${g.step}…` : 'Writing cards…',
       queued: 'Waiting',
       paused: g.until ? `Paused, back at ${hhmm(g.until)}` : 'Paused',
       failed: 'Could not write the cards',
@@ -591,7 +591,7 @@ function queuePanel(t) {
   return `<section class="panel queue" aria-label="Cards">
     <div class="row between wrap gap"><div><h3>Cards</h3><p class="sub">${counts || 'Written module by module, when your plan needs them.'}</p></div>
       <div class="row gap wrap">
-        ${hasMat ? `<button class="btn small" id="q-more">Write the next modules</button>` : ''}
+        ${hasMat ? `<button class="btn small" id="q-more">Write more cards</button>` : ''}
         ${sm.paused.length ? `<button class="btn small" id="q-now">Try now</button>` : ''}
       </div></div>
     ${rest ? `<p class="q-rest">${esc(rest)}</p>` : ''}
@@ -603,7 +603,7 @@ function bindQueuePanel(t) {
   $('#q-more') && ($('#q-more').onclick = async (e) => {
     if (!AI.aiReady()) return toast('Set up an AI key in the settings first.', { type: 'bad' });
     const n = await Q.planQueue(t, { extra: 3 });
-    toast(n ? `${n} module${n === 1 ? '' : 's'} in the line` : 'Nothing left to write cards for.');
+    toast(n ? `Cards for ${n} more part${n === 1 ? '' : 's'} are being written` : 'Nothing left to write cards for.');
     if (n) rerender();
   });
   $('#q-now') && ($('#q-now').onclick = () => Q.resume({ force: true }));

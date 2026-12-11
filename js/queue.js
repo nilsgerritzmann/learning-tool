@@ -188,6 +188,8 @@ async function writeWithPipeline(topic, concept) {
   if (!get('topics', topic.id) || !get('concepts', concept.id)) return; // deleted meanwhile
   const slides = slidesOf(concept);
   if (!slides.length) { await M.setGen(concept.id, { state: 'nomaterial', at: nowIso() }); return; }
+  const g0 = get('concepts', concept.id)?.gen;
+  if (g0?.state === 'running' && !Array.isArray(get('topics', topic.id)?.examQuestions)) await M.setGen(concept.id, { ...g0, step: 'Reading the exam questions' }).then(emit);
   const questions = (await ensureExamQuestions(topic)).filter((q) => (q.moduleIds || []).includes(concept.id));
   const label = P.pathOf(concept).join(' - ');
   const parts = [];
@@ -202,7 +204,8 @@ async function writeWithPipeline(topic, concept) {
     try {
       const byN = new Map(parts[i].map((x) => [x.n, x]));
       const image = async (n) => { const x = byN.get(n); return x?.page && x.sourceId ? pageImage(x.sourceId, x.page) : ''; };
-      res = await PL.writeSection({ label, key: `P${i + 1}`, slides: parts[i], questions: qs, concepts: concept.concepts || [], course: topic.course, examKind: topic.examKind || 'wissen', image });
+      const onStep = (what) => { const g = get('concepts', concept.id)?.gen; if (g?.state === 'running') M.setGen(concept.id, { ...g, step: parts.length > 1 ? `${what} (part ${i + 1} of ${parts.length})` : what }).then(emit).catch(() => {}); };
+      res = await PL.writeSection({ label, key: `P${i + 1}`, slides: parts[i], questions: qs, concepts: concept.concepts || [], course: topic.course, examKind: topic.examKind || 'wissen', image, onStep });
     } catch (err) {
       if (['limit', 'busy', 'auth'].includes(err?.kind)) throw err;
       // the pipeline could not finish: fall back to the simple cards, so the section is not left empty

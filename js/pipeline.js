@@ -411,7 +411,7 @@ export async function examQuestions({ exams, modules, slides = [], log = () => {
  * slides: [{ n, title, text }] with the page numbers of the script (or 1..k). questions: [{ qid, text, kind, slides }].
  * Returns { cards: [app cards], open: [sentences], calls }. Throws AI errors of kind limit/busy/auth.
  */
-export async function writeSection({ label, key = 'A', slides, questions = [], concepts = [], course = 'hauptvorlesung_theorie', examKind = 'wissen', image = null, log = () => {} }) {
+export async function writeSection({ label, key = 'A', slides, questions = [], concepts = [], course = 'hauptvorlesung_theorie', examKind = 'wissen', image = null, log = () => {}, onStep = () => {} }) {
   const a = await loadAssets();
   // slide pictures go along when a model that can read them is in the chain; the text always goes
   const seeing = !!image && AI.canSeeImages();
@@ -432,6 +432,7 @@ export async function writeSection({ label, key = 'A', slides, questions = [], c
   const check = (cards, nc) => S.checkChapterCards(cards, { keep: all, qids, from, to, notCovered: nc });
   let calls = 0;
 
+  onStep('Writing cards');
   const gen = await step('05_karten_generieren', {
     ...base, KURSTYP: course, KLAUSURTYP: examKind, SPRACHE: sprache, KAPITEL_ID: key,
     FRAGEN_DES_KAPITELS: qBlock, KONZEPTE: conceptBlock, FOLIEN_KARTE: S.slideBlock(slides),
@@ -450,6 +451,7 @@ export async function writeSection({ label, key = 'A', slides, questions = [], c
     if (!c.missingSlides.length && !c.missingQids.length && !points.length) return false;
     const need = new Set([...c.missingSlides, ...questions.filter((q) => c.missingQids.includes(q.qid)).flatMap((q) => q.slides || [])].filter((x) => all.includes(x)));
     await sleep(GAP_MS);
+    onStep('Filling gaps');
     const r = await step('06_luecken_fuellen', {
       ...base, KARTEN: JSON.stringify(cards),
       FEHLENDE_FOLIEN: c.missingSlides.join(', ') || '(keine)',
@@ -471,6 +473,7 @@ export async function writeSection({ label, key = 'A', slides, questions = [], c
     if (!target.length) return;
     const src = [...new Set(target.flatMap((c) => c.source_slides || []))];
     await sleep(GAP_MS);
+    onStep('Checking facts');
     const r = await step('07_faktencheck', {
       KARTEN: JSON.stringify(target.map(({ card_key, chapter_label, question, back, source_slides, derived }) => ({ card_key, chapter_label, question, back, source_slides, derived }))),
       FOLIEN: S.slideBlock(slides, src),
@@ -483,6 +486,7 @@ export async function writeSection({ label, key = 'A', slides, questions = [], c
   let gaps = [];
   if (questions.length) {
     await sleep(GAP_MS);
+    onStep('Testing against exam questions');
     const ans = [...new Set(questions.flatMap((q) => q.slides || []))].filter((x) => all.includes(x));
     const r = await step('08_abdeckungstest', {
       FRAGEN_DES_KAPITELS: qBlock, FOLIEN: S.slideBlock(slides, ans.length ? ans : null),
