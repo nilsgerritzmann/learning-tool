@@ -130,7 +130,7 @@ function renderNav(name, id) {
   const due = topics.reduce((n, t) => n + dueNowCount(t), 0);
   const topicHref = cur ? `#topic-${cur}` : topics[0] ? `#topic-${topics[0].id}` : '#new';
   $('#nav').innerHTML = `
-    <a href="#today" class="${name === '' ? 'on' : ''}">${icon('today')}<span class="grow">Today</span>${due ? `<span class="pill">${due}</span>` : ''}</a>
+    <a href="#today" class="${name === '' ? 'on' : ''}">${icon('today')}<span class="grow">Today</span>${due ? `<span class="nav-count">${due}</span>` : ''}</a>
     <div class="nav-label">Topics</div>
     ${topics.map((t) => `<a href="#topic-${t.id}" class="${cur === t.id ? 'on' : ''}">${icon('topic')}<span class="ellipsis">${esc(t.name)}</span></a>`).join('')}
     <a href="#new" class="${name === 'new' ? 'on' : ''} muted">${icon('plus')}New topic</a>
@@ -787,6 +787,9 @@ function editTopicModal(t, { openProfile = false } = {}) {
       <label>Name <input name="name" value="${esc(t.name)}" required></label>
       <label>Goal <input name="goal" value="${esc(t.goal || '')}"></label>
       <label>Exam date <input type="date" name="deadline" value="${esc(t.deadline || '')}"></label>
+      ${t.course ? `<div class="nt-opts"><div class="nt-opt"><span class="set-lbl">${ico('cap')}<b>Course</b></span><span class="segmented" role="radiogroup">${COURSES.map(([v, l]) => `<label class="seg-radio"><input type="radio" name="course" value="${v}" ${t.course === v ? 'checked' : ''}><span>${l}</span></label>`).join('')}</span></div>
+        <div class="nt-opt"><span class="set-lbl">${ico('exam')}<b>Exam</b></span><span class="segmented" role="radiogroup">${EXAM_KINDS.map(([v, l]) => `<label class="seg-radio"><input type="radio" name="examKind" value="${v}" ${(t.examKind || 'wissen') === v ? 'checked' : ''}><span>${l}</span></label>`).join('')}</span></div></div>
+        <span class="hint">For cards written from now on.</span>` : ''}
       <label>Exam profile <textarea name="profile" id="profile-text" rows="9" class="mono" placeholder="Question types, depth, wording style and frequent topics of the real exam. Add sample exams below and the AI writes it for you, or write it yourself.">${esc(prof.text || '')}</textarea>
         <span class="hint">Short and editable. New scenario questions, mock exam questions and cards follow it. Questions you already have stay as they are.</span></label>
       <details class="profile-add" ${openProfile || !prof.text ? 'open' : ''}>
@@ -839,7 +842,7 @@ function editTopicModal(t, { openProfile = false } = {}) {
   $('#tf', card).onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
-    await M.updateTopic(t.id, { name: f.get('name').trim(), goal: f.get('goal').trim(), deadline: f.get('deadline') });
+    await M.updateTopic(t.id, { name: f.get('name').trim(), goal: f.get('goal').trim(), deadline: f.get('deadline'), ...(t.course ? { course: f.get('course') || t.course, examKind: f.get('examKind') || t.examKind || 'wissen' } : {}) });
     const text = f.get('profile').trim();
     if (text !== (prof.text || '').trim() || sources.length !== (prof.sources || []).length) await M.setExamProfile(t.id, { text, sources });
     closeModal(); rerender();
@@ -853,6 +856,17 @@ function editTopicModal(t, { openProfile = false } = {}) {
 // Module page
 // =====================================================================
 let editingNote = false;
+
+/** What to say on a section without cards: where they come from and how to get them now. */
+function emptyCardsHint(c) {
+  const g = c.gen;
+  const from = c.pages ? `pages ${c.pages[0]}–${c.pages[1]} of the script` : 'the material of this module';
+  if (g?.state === 'review') return `<div class="empty-hint panel"><p>${g.n || ''} cards wait for your check.</p><p><a class="btn primary small" href="#review-${c.id}">Check them</a></p></div>`;
+  if (g && ['queued', 'running'].includes(g.state)) return `<div class="empty-hint panel"><p>Cards are being written from ${from}.</p><p class="sub">They show up here for a check when they are ready.</p></div>`;
+  if (g?.state === 'paused') return `<div class="empty-hint panel"><p>Paused: ${esc(g.error || 'the AI is resting')}.</p><p><button class="btn small" id="gen-now">Try again</button></p></div>`;
+  if (Q.hasMaterial(c.topicId) && (Q.materialMap(c.topicId).get(c.id) || []).length) return `<div class="empty-hint panel"><p>No cards yet. They are written from ${from} when your plan needs them.</p><p><button class="btn primary small" id="gen-now">${icon('plus')} Write the cards now</button></p></div>`;
+  return `<div class="empty-hint panel"><p>No cards yet.</p><p class="sub">Press <b>Add knowledge</b> and paste a text, a link or a screenshot.${(c.units || []).length ? ' Or use <b>Make cards from it</b> next to a unit.' : ''}</p></div>`;
+}
 
 function renderConcept(id) {
   const c = get('concepts', id);
@@ -891,9 +905,15 @@ function renderConcept(id) {
         ${u.url ? `<a class="btn small ghost" href="${esc(u.url)}" target="_blank" rel="noopener">Read ↗</a>${canFetchPages() ? `<button class="btn small ghost" data-unit="${i}">Make cards from it</button>` : ''}` : ''}</li>`).join('')}</ol>
     </section>` : c.url ? `<p><a class="btn" href="${esc(c.url)}" target="_blank" rel="noopener">Read on Learn ↗</a></p>` : ''}
 
+    ${(c.concepts || []).length ? `<section class="sec-concepts">
+      <h2 class="h2">Concepts <span class="count">${c.concepts.length}</span>${c.pages ? `<span class="sub">pages ${c.pages[0]}–${c.pages[1]}</span>` : ''}</h2>
+      <ul class="concept-list">${c.concepts.map((k) => { const mine = cards.filter((x) => (x.concept || '').toLowerCase() === k.title.toLowerCase()); const seen = mine.filter((x) => !isNew(x)).length;
+        return `<li><span class="cl-dot" style="--m:${mine.length ? Math.round((seen / mine.length) * 100) : 0}%"></span><span class="cl-title">${esc(k.title)}</span><span class="cl-meta">${k.page ? `p. ${k.page}` : ''}${mine.length ? `${k.page ? ' · ' : ''}${seen}/${mine.length} learned` : ''}</span></li>`; }).join('')}</ul>
+    </section>` : ''}
+
     <section class="cards-section">
       <h2 class="h2">Cards <span class="count">${cards.length}</span></h2>
-      ${cards.length ? `<div class="card-grid">${cards.map(cardRow).join('')}</div>` : `<div class="empty-hint panel"><p>No cards yet.</p><p class="sub">Read a unit, copy what matters, then press <b>Add knowledge</b>. Or use <b>Make cards from it</b> next to a unit.</p></div>`}
+      ${cards.length ? `<div class="card-grid">${cards.map(cardRow).join('')}</div>` : emptyCardsHint(c)}
     </section>
 
     <details class="panel fold"><summary><h3>Scenario questions <span class="count">${scen.length}</span></h3><span class="sub">${ready ? 'Part of your daily session' : 'Join your daily session once you know the cards'}</span></summary>
@@ -917,6 +937,7 @@ function renderConcept(id) {
     <nav class="row between pager">${prev ? `<a href="#concept-${prev.id}">← ${esc(prev.title)}</a>` : '<span></span>'}${next ? `<a href="#concept-${next.id}">${esc(next.title)} →</a>` : '<span></span>'}</nav>`;
 
   $('#add-here').onclick = () => openAdd({ conceptId: id });
+  $('#gen-now') && ($('#gen-now').onclick = async () => { if (!AI.aiReady()) return toast('Set up an AI key in the settings first.', { type: 'bad' }); if (c.gen?.state === 'paused') await Q.resume({ force: true }); else await Q.enqueue(id); toast('Writing the cards. They show up here for a check.'); rerender(); });
   $$('[data-unit]').forEach((b) => (b.onclick = () => { const u = units[Number(b.dataset.unit)]; openAdd({ conceptId: id, url: u.url }); }));
   $('#drill') && ($('#drill').onclick = () => startDrill([id]));
   $('#edit-note') && ($('#edit-note').onclick = () => { editingNote = true; rerender(); });
@@ -1390,7 +1411,7 @@ function drawStudy() {
       <div class="study-stage">
         <div class="stack" aria-hidden="true"></div>
         <article class="study-card">
-          <div class="row between wrap gap"><a class="chip blue" href="#concept-${concept.id}">${esc(concept.title)}</a>${mc ? `<span class="chip yellow">${card.beyond ? 'Beyond the module' : 'Question'}</span>${multi ? '<span class="chip">Multiple answers</span>' : ''}` : fresh ? '<span class="chip yellow">New card</span>' : ''}</div>
+          <div class="row between wrap gap"><a class="chip blue" href="#concept-${concept.id}">${esc(P.pathOf(concept).slice(-2).join(' › '))}</a>${mc ? `<span class="chip yellow">${card.beyond ? 'Beyond the module' : 'Question'}</span>${multi ? '<span class="chip">Multiple answers</span>' : ''}` : fresh ? '<span class="chip yellow">New card</span>' : ''}</div>
           <div class="question md">${md(card.front)}</div>
           ${card.image && !card.imageOnBack ? `<img class="card-img" src="${esc(card.image)}" alt="">` : ''}
           ${!mc && s.revealed ? `<div class="answer md">${md(card.back)}</div>${card.image && card.imageOnBack ? `<img class="card-img" src="${esc(card.image)}" alt="">` : ''}` : ''}

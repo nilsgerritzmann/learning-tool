@@ -181,7 +181,7 @@ def main():
             check('Seite 3' in fronts and 'Seite 4' in fronts and 'Seite 5' not in fronts, 'a section gets only its own pages')
             check(any(c['concept'] == 'Zeitraumbezogenheit' for c in c1), 'cards carry the concept of the section')
             check(any('filled' in (c['flags'] or []) for c in c1), 'the page the AI left out is filled and marked')
-            check(c1 and c1[0]['front'].startswith('Besonderheiten - Charakteristika des Geschäfts:'), 'the front starts with chapter and section')
+            check(c1 and all(c['front'].startswith('Was steht auf Seite') for c in c1), 'the front is the question alone; chapter and section show on the chip')
             check(all(c['status'] == 'draft' for c in data['cards']), 'the cards wait as drafts for the check')
             check(images_sent and all(n >= 1 for n in images_sent), f'slide pictures of thin slides go to Gemini ({images_sent})')
             imgs = ev("""async () => { const S = await import('./js/store.js'); return S.all('cards').filter((c) => c.image).map((c) => [c.image.slice(0, 15), c.imageOnBack, c.image.length]); }""")

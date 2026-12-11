@@ -496,7 +496,7 @@ export async function writeSection({ label, key = 'A', slides, questions = [], c
 
   const final = check(cards, notCovered);
   const names = concepts.map((c) => String(c.title || c).toLowerCase());
-  const out = S.toAppCards(cards.map((c) => ({ ...c, chapter_label: label }))).map((c) => ({ ...c, concept: names.includes(String(c.concept || '').toLowerCase()) ? concepts[names.indexOf(String(c.concept).toLowerCase())].title || c.concept : '' }));
+  const out = S.toAppCards(cards).map((c) => ({ ...c, front: c.front.replace(/^[^\n]*:\n/, '') })).map((c) => ({ ...c, concept: names.includes(String(c.concept || '').toLowerCase()) ? concepts[names.indexOf(String(c.concept).toLowerCase())].title || c.concept : '' }));
   // a card whose answer is a table or diagram carries the slide picture on its answer side
   if (image) for (const c of out) if (c.imageSlide) { const url = await image(c.imageSlide); if (url) { c.image = url; c.imageOnBack = true; } }
   const open = [
