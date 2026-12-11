@@ -89,7 +89,7 @@ import * as S from '../js/scriptcards.js';
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const KEY = 'lt-pipeline-job';
-let job = null, library = null, running = false;
+let job = null, library = null, running = false, autoTimer = null;
 
 await initPlatform();
 await store.init();
@@ -117,7 +117,23 @@ async function readAll() {
   return exams;
 }
 
+// Overloaded or at a limit: wait and go on by itself, with a countdown. Only a rejected key needs a click.
+function autoResume(e) {
+  clearInterval(autoTimer);
+  const rest = AI.restingList().map((r) => r.until);
+  const at = e.kind === 'busy' ? Date.now() + 60000 : (rest.length ? Math.min(...rest) : Date.now() + 10 * 60000) + 1000;
+  const tick = () => {
+    const s = Math.max(0, Math.round((at - Date.now()) / 1000));
+    if (s <= 0) { clearInterval(autoTimer); autoTimer = null; go(false); return; }
+    const t = s >= 90 ? `${Math.ceil(s / 60)} min` : `${s} s`;
+    setStatus(`Wartet: ${e.message} Geht in ${t} von selbst weiter.`, true);
+  };
+  autoTimer = setInterval(tick, 1000);
+  tick();
+}
+
 async function go(fresh) {
+  clearInterval(autoTimer); autoTimer = null;
   if (running) return;
   if (!AI.aiReady()) { setStatus('Keine KI eingerichtet.', true); return; }
   running = true; $('#start').disabled = true; $('#resume').disabled = true;
@@ -141,10 +157,10 @@ async function go(fresh) {
     await PL.run(job, { library, save, onLog: addLog });
     setStatus(`Fertig. ${PL.result(job).cards.filter((c) => !c.struck).length} Karten.`);
   } catch (e) {
-    const pause = ['limit', 'busy', 'auth'].includes(e?.kind);
-    setStatus(pause ? `Pausiert: ${e.message} Später auf Weiter tippen.` : `Fehler: ${e.message}`, true);
-    addLog(`Abbruch: ${e.message}`);
+    addLog(`${['limit', 'busy'].includes(e?.kind) ? 'Pause' : 'Abbruch'}: ${e.message}`);
     console.error(e);
+    if (['limit', 'busy'].includes(e?.kind)) setTimeout(() => autoResume(e), 0);
+    else setStatus(e?.kind === 'auth' ? `Pausiert: ${e.message} Schlüssel prüfen, dann auf Weiter tippen.` : `Fehler: ${e.message}`, true);
   } finally {
     running = false; $('#start').disabled = false; $('#resume').disabled = !job || job.stage === 'done';
     showJob();
