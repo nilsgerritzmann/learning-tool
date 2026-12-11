@@ -365,7 +365,7 @@ export function applyMerge(cards, a, b, merged) {
 /** Everything the person should look at before the cards go into the deck. */
 export function openPoints({ questions = [], assignments = [], chapters = [] }) {
   const out = [];
-  for (const a of assignments) if (!a.in_script) out.push({ kind: 'not_in_script', ref: a.qid, text: a.note });
+  for (const a of assignments) if (!a.in_script && a.note !== 'außerhalb der bearbeiteten Folien') out.push({ kind: 'not_in_script', ref: a.qid, text: a.note });
   for (const ch of chapters) {
     for (const s of ch.missingSlides || []) out.push({ kind: 'slide_without_card', ref: `${ch.chapter_id} Folie ${s}`, text: '' });
     for (const q of ch.missingQids || []) out.push({ kind: 'question_without_card', ref: q, text: questions.find((x) => x.qid === q)?.text || '' });

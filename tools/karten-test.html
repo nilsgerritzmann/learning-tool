@@ -67,6 +67,7 @@
   <button class="main" id="start">Start</button>
   <button id="resume" disabled>Weiter</button>
   <button id="download" disabled>Lauf als JSON speichern</button>
+  <button id="reset">Zurücksetzen</button>
   <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><span class="mute">Lauf laden</span><input type="file" id="load" accept=".json" style="display:none"></label>
 </div>
 <div id="status"></div>
@@ -85,7 +86,7 @@ import * as store from '../js/store.js';
 import * as AI from '../js/ai.js';
 import * as PL from '../js/pipeline.js';
 import * as S from '../js/scriptcards.js';
-import { putFile, getFile } from '../js/localfiles.js';
+import { putFile, getFile, deleteFiles } from '../js/localfiles.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -239,6 +240,18 @@ function showJob() {
 }
 
 $('#start').onclick = () => go(true);
+$('#reset').onclick = async () => {
+  if (running || !confirm('Lauf, Ergebnis und gespeicherte PDFs löschen?')) return;
+  clearInterval(autoTimer); autoTimer = null;
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem(FILES_KEY) || '[]'); } catch { /* none */ }
+  await deleteFiles(list.map((f) => f.id));
+  localStorage.removeItem(KEY); localStorage.removeItem(FILES_KEY);
+  job = null; library = null; tries = { at: -1, n: 0 };
+  for (const id of ['#log', '#out', '#cmp']) $(id).innerHTML = '';
+  setStatus('');
+  $('#download').disabled = true; $('#resume').disabled = true;
+};
 $('#resume').onclick = () => go(false);
 $('#download').onclick = () => {
   const a = document.createElement('a');
