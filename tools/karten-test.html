@@ -87,6 +87,7 @@ import * as AI from '../js/ai.js';
 import * as PL from '../js/pipeline.js';
 import * as S from '../js/scriptcards.js';
 import { putFile, getFile, deleteFiles } from '../js/localfiles.js';
+import { VERSION } from '../js/version.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -97,7 +98,7 @@ let saves = 0, tries = { at: -1, n: 0 }; // other errors in a row without a save
 
 await initPlatform();
 await store.init();
-$('#hint').textContent = AI.aiReady() ? `KI: ${AI.providerLabel()}` : 'Keine KI eingerichtet. Erst in der App unter Settings einen Schlüssel eintragen.';
+$('#hint').textContent = `v${VERSION} · ` + (AI.aiReady() ? `KI: ${AI.providerLabel()}` : 'Keine KI eingerichtet. Erst in der App unter Settings einen Schlüssel eintragen.');
 try { const saved = localStorage.getItem(KEY); if (saved) { job = JSON.parse(saved); showJob(); } } catch { /* nothing saved */ }
 
 function setStatus(t, bad = false) { $('#status').innerHTML = `<span style="color:${bad ? 'var(--bad)' : 'inherit'}">${esc(t)}</span>`; }
