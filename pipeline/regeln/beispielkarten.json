@@ -1,0 +1,82 @@
+[
+  {
+    "herkunft": "MRB, Definition mit Merkmalen",
+    "sprache": "en",
+    "chapter_label": "Dynamic Competition - Strategic Commitments",
+    "question": "What are strategic commitments?",
+    "back": "→ decisions that influence competitors' expectations and behavior so that the competitive situation of the committing firm improves\n- long-term, difficult to reverse\n- must be visible, understandable and credible (otherwise cheap talk)\n- irreversibility through specific investments, incentive contracts, reputation\n- effect depends on whether actions are strategic substitutes or complements and whether the commitment is tough or soft",
+    "image_slide": null
+  },
+  {
+    "herkunft": "MRB, Einzelkarte aus Übersicht, Begriff → Erklärung",
+    "sprache": "en",
+    "chapter_label": "Strategic Resources and Capabilities",
+    "question": "When is a resource / capability imperfectly imitable?",
+    "back": "→ if it is based on unique historical conditions, causal ambiguity or social complexity\n- Unique historical conditions → idiosyncratic history of the firm is difficult to imitate\n- Causal ambiguity → resources are intangible and interwoven into routines and structures\n- Social complexity → resources are interwoven into the firm's social network",
+    "image_slide": null
+  },
+  {
+    "herkunft": "MRB, Konsequenzkarte nach Einzelkarten",
+    "sprache": "en",
+    "chapter_label": "Strategic Resources and Capabilities",
+    "question": "What is the impact on competitiveness if not all requirements for resources are fulfilled?",
+    "back": "- none → competitive disadvantage (useless, costly)\n- only valuable → competitive parity\n- valuable and rare → temporary competitive advantage\n- all → sustainable competitive advantage",
+    "image_slide": null
+  },
+  {
+    "herkunft": "MRB, Aufzählung mit Beispielen in Klammern",
+    "sprache": "en",
+    "chapter_label": "Strategy in a Digital World - Platform strategies",
+    "question": "What are strategies to address the chicken-and-egg problem?",
+    "back": "- Follow-the-rabbit → open existing pipeline to partners (Amazon marketplace)\n- Piggyback → use users of another platform (PayPal using eBay)\n- Marquee → win a key player, others follow (Nintendo & EA)\n- Single-side → start with a service for one side, open platform after traction (OpenTable)\n- Micromarket → focus on a small local market (Facebook at Harvard)\n- Producer evangelism → suppliers bring their customers (Kickstarter)",
+    "image_slide": null
+  },
+  {
+    "herkunft": "SAR, Unterüberschriften mit Doppelpunkt",
+    "sprache": "en",
+    "chapter_label": "Sustainability reporting - Voluntary reporting",
+    "question": "What is the basic idea of the firm-specific cost-benefit analysis regarding voluntary disclosure?",
+    "back": "Costs of disclosure:\n- direct costs (preparation, publishing, auditing, assurance)\n- indirect costs (competitive disadvantages, loss of reputation), hard to quantify\nBenefits of disclosure:\n- reputational benefits (firm, manager)\n- lower cost of capital (information asymmetries ↓ → investor risk ↓ → risk premium ↓)",
+    "image_slide": null
+  },
+  {
+    "herkunft": "SAR, Kern in einer Zeile plus Folienbild (Foliennummer nur beispielhaft)",
+    "sprache": "en",
+    "chapter_label": "Sustainability reporting - Materiality assessment",
+    "question": "What is the principle of double materiality?",
+    "back": "→ a sustainability matter is material if it meets the criteria for impact materiality (inside-out), financial materiality (outside-in) or both",
+    "image_slide": 59
+  },
+  {
+    "herkunft": "SAR, strukturierter Prozessschritt mit Kriterien",
+    "sprache": "en",
+    "chapter_label": "Sustainability reporting - Materiality assessment",
+    "question": "How to assess impact materiality? (Step 3)",
+    "back": "→ matter relates to the firm's actual or potential, positive or negative impacts on people or environment over short, medium and long term\nNature of impact:\n- Type → actual / potential, positive / negative\n- Cause → directly caused / contributed to\n- Location → own operations, upstream / downstream value chain\nCriteria (no threshold defined by ESRS):\n- Severity → scale, scope, irremediable character\n- Likelihood (only for potential impacts)",
+    "image_slide": null
+  },
+  {
+    "herkunft": "VM, deutsche Aufzählung Begriff → Erklärung",
+    "sprache": "de",
+    "chapter_label": "Unternehmensorganisation & Personal",
+    "question": "Was sind die Ziele einer Organisation?",
+    "back": "- Effiziente Ressourcennutzung → bedarfsgerechte Bereitstellung von Inputfaktoren\n- Gelungene Koordination → weniger Koordinationsbedarf, optimierte Schnittstellen\n- Gute Informationsversorgung → ständige Information und Kommunikation der MA\n- Reduktion von Komplexität → stabile Verhaltenserwartungen durch klare Aufgaben, Kompetenzen, Verantwortung\n- Flexibilität → anpassungsfähige Strukturen und Regeln\n- Entscheidungsqualität → Entscheidung dort, wo die größte Kompetenz liegt\n- Synergien → gemeinsame Nutzung von Produktionsfaktoren\n- Innovations- und Lernfähigkeit → Kreativität und Wissensentwicklung fördern\n- Konflikthandhabung → klare Kompetenzabgrenzung, Regeln für Konflikte",
+    "image_slide": null
+  },
+  {
+    "herkunft": "VM, mehrteilige Frage aus Fragenkatalog",
+    "sprache": "de",
+    "chapter_label": "Kundenzentrierte Marktbearbeitung",
+    "question": "Was sind Personas? Wie können sie eingesetzt werden? Was ist der Unterschied zu Zielgruppen?",
+    "back": "→ fiktive, aber realitätsnahe Vertreter einer Zielgruppe mit konkreten Bedürfnissen, Werten, Interessen und Entscheidungsverhalten\nEinsatzgebiete:\n- Kampagnen und Kommunikation\n- Optimierung von Kundenreisen\n- Entwicklung digitaler Services\n- Produktentwicklung\nUnterschied zu Zielgruppen:\n- Zielgruppe → wer soll kaufen? (soziodemografisch)\n- Persona → wie denkt, fühlt und handelt der typische Kunde?",
+    "image_slide": null
+  },
+  {
+    "herkunft": "VM, Kennzahlenmuster",
+    "sprache": "de",
+    "chapter_label": "Kompositversicherung - Begriffe & Kennzahlen",
+    "question": "Welche Kennzahl zeigt, ob im eigentlichen Versicherungsgeschäft Verlust gemacht wird?",
+    "back": "→ Combined Ratio = Schadenquote + Betriebskostenquote\nInterpretation:\n- je geringer, desto profitabler das VU\n- > 100% → Verlust im eigentlichen Versicherungsgeschäft (ohne Rückversicherung und Kapitalanlageergebnis)",
+    "image_slide": null
+  }
+]

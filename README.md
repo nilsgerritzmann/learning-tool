@@ -20,11 +20,16 @@ Open **Topic settings**, paste a sample exam, a summary of one or a link, and th
 mock exam questions and flashcards follow it. Questions that allow several correct answers are supported. PL-300 topics start with a profile
 written from the official practice assessment.
 
+## Cards from a lecture script (in testing)
+
+`pipeline/` holds rules, prompts and schemas for turning lecture scripts, guest lectures, past exams and question catalogues into cards in a fixed personal style. `js/pipeline.js` runs the steps over the chain of AIs, `js/scriptcards.js` checks after every step that no slide and no exam question is lost. `tools/karten-test.html` is a test page for it; it is not part of the app yet. See `pipeline/BAUANLEITUNG.md`.
+
 ## Tests
 
 * `node --test tests/*.test.mjs` runs the logic tests.
 * `python3 tests/e2e_providers.py` checks the chain (Gemini, Groq, switching on limits, resting, screenshots), loading a link with Gemini, the fix-up round and that keys stay on the device.
 * `python3 tests/e2e_modquiz.py` pastes a module, answers the 7 questions and checks that wrong ones come back.
+* `python3 tests/e2e_pipeline.py` runs the script-to-cards pipeline on a small PDF with a faked Gemini that forgets slides and questions, and checks that they are caught and filled.
 * `python3 tests/e2e.py` opens the app in headless Chromium with a faked Claude API and walks through the profile, the daily session, the mock exam and the card editor (needs Playwright with Chromium).
 
 This repository is the source of the app: there is no build step, the files are served as they are.

@@ -1,0 +1,50 @@
+{
+  "type": "object",
+  "properties": {
+    "results": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "qid": {
+            "type": "string"
+          },
+          "required_points": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "covered_points": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "missing_points": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "covering_card_keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "qid",
+          "required_points",
+          "covered_points",
+          "missing_points",
+          "covering_card_keys"
+        ]
+      }
+    }
+  },
+  "required": [
+    "results"
+  ]
+}

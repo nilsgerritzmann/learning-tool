@@ -1,0 +1,62 @@
+{
+  "type": "object",
+  "properties": {
+    "slides": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "slide": {
+            "type": "integer"
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "karte",
+              "ueberspringen"
+            ]
+          },
+          "skip_reason": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "titel_gliederung",
+              "organisatorisch",
+              "recap",
+              "unternehmensbeispiel",
+              "fallstudie",
+              "rechenbeispiel_uebung",
+              "statistik_chart",
+              "video_umfrage",
+              "zitat_anekdote",
+              "literatur_ende",
+              "zusammenfassung_redundant",
+              "detail_ohne_pruefungsbezug",
+              "gesetzeskette_gliederungsschema",
+              "duplikat_folie"
+            ]
+          },
+          "topic": {
+            "type": "string",
+            "description": "Thema der Folie in wenigen Worten"
+          },
+          "question_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "slide",
+          "decision",
+          "topic",
+          "question_ids"
+        ]
+      }
+    }
+  },
+  "required": [
+    "slides"
+  ]
+}

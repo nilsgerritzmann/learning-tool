@@ -1,0 +1,78 @@
+{
+  "type": "object",
+  "properties": {
+    "cards": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "card_key": {
+            "type": "string",
+            "description": "eindeutig innerhalb des Kapitels, z. B. K3-01"
+          },
+          "chapter_label": {
+            "type": "string"
+          },
+          "question": {
+            "type": "string"
+          },
+          "back": {
+            "type": "string",
+            "description": "Zeilen mit \\n getrennt. Zeilentypen: '→ ...', '- ...', '  - ...' (Unterpunkt), 'Überschrift:'"
+          },
+          "image_slide": {
+            "type": "integer",
+            "nullable": true
+          },
+          "source_slides": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "question_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "derived": {
+            "type": "boolean",
+            "description": "true, wenn Teile der Rückseite aus dem Skript abgeleitet und nicht wörtlich enthalten sind"
+          }
+        },
+        "required": [
+          "card_key",
+          "chapter_label",
+          "question",
+          "back",
+          "source_slides",
+          "question_ids",
+          "derived"
+        ]
+      }
+    },
+    "not_covered": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "slide": {
+            "type": "integer"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "slide",
+          "reason"
+        ]
+      }
+    }
+  },
+  "required": [
+    "cards",
+    "not_covered"
+  ]
+}

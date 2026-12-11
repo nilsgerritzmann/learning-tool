@@ -1,0 +1,50 @@
+{
+  "type": "object",
+  "properties": {
+    "checks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "card_key": {
+            "type": "string"
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "korrigiert",
+              "streichen"
+            ]
+          },
+          "unsupported_lines": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "corrected_question": {
+            "type": "string",
+            "nullable": true
+          },
+          "corrected_back": {
+            "type": "string",
+            "nullable": true
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "card_key",
+          "verdict",
+          "unsupported_lines",
+          "reason"
+        ]
+      }
+    }
+  },
+  "required": [
+    "checks"
+  ]
+}

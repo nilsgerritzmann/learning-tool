@@ -1,0 +1,46 @@
+{
+  "type": "object",
+  "properties": {
+    "assignments": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "qid": {
+            "type": "string"
+          },
+          "chapter_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "slides": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Folien, die die Antwort enthalten"
+          },
+          "in_script": {
+            "type": "boolean",
+            "description": "false, wenn das Skript die Antwort nicht enthält"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "qid",
+          "chapter_ids",
+          "slides",
+          "in_script",
+          "note"
+        ]
+      }
+    }
+  },
+  "required": [
+    "assignments"
+  ]
+}

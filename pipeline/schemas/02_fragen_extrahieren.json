@@ -1,0 +1,48 @@
+{
+  "type": "object",
+  "properties": {
+    "questions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "local_no": {
+            "type": "string",
+            "description": "Nummer wie im Dokument, z. B. 7a oder Rechnungslegung c"
+          },
+          "text": {
+            "type": "string",
+            "description": "vollständiger Fragetext inkl. nötigem Kontext aus dem Aufgabenstamm"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "wissen",
+              "erklaeren",
+              "rechnen",
+              "transfer",
+              "diskussion"
+            ]
+          },
+          "topic_hint": {
+            "type": "string",
+            "description": "Kapitel- oder Vorlesungsname, falls im Dokument genannt, sonst leer"
+          },
+          "points": {
+            "type": "number",
+            "nullable": true
+          }
+        },
+        "required": [
+          "local_no",
+          "text",
+          "kind",
+          "topic_hint"
+        ]
+      }
+    }
+  },
+  "required": [
+    "questions"
+  ]
+}

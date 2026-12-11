@@ -1,0 +1,5 @@
+# Local test data (own cards, lecture scripts, exams). Never commit.
+testdaten/
+pipeline/testdaten/
+*.pdf
+!tests/fixtures/*.pdf

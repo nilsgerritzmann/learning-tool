@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Karten aus Skript · Test</title>
+<link rel="icon" href="../favicon.png">
+<style>
+  :root { --fg: #1a1a1a; --mute: #6b6b6b; --line: #e6e6e6; --acc: #1D3BD1; --bad: #b42318; --ok: #067647; --bg: #fff; }
+  @media (prefers-color-scheme: dark) { :root { --fg: #ececec; --mute: #9a9a9a; --line: #2c2c2c; --bg: #141414; --acc: #8aa0ff; } }
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; max-width: 980px; padding: 28px 20px 80px; font: 15px/1.5 Inter, system-ui, sans-serif; color: var(--fg); background: var(--bg); }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 15px; margin: 32px 0 8px; }
+  .mute { color: var(--mute); font-size: 13px; }
+  .row { display: grid; grid-template-columns: 170px 1fr; gap: 6px 14px; align-items: center; margin: 14px 0; }
+  label { color: var(--mute); font-size: 13px; }
+  input[type=text], select { font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; width: 100%; }
+  input[type=file] { font-size: 13px; }
+  button { font: inherit; border: 1px solid var(--line); background: transparent; color: inherit; border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+  button.main { background: var(--acc); border-color: var(--acc); color: #fff; }
+  button:disabled { opacity: .45; cursor: default; }
+  .bar { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 18px; }
+  #log { font: 12px/1.45 ui-monospace, Menlo, monospace; white-space: pre-wrap; max-height: 260px; overflow: auto; border-top: 1px solid var(--line); padding-top: 8px; color: var(--mute); }
+  #status { margin-top: 12px; font-size: 14px; }
+  .card { border-top: 1px solid var(--line); padding: 12px 0; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .card.struck { opacity: .45; }
+  .q { font-weight: 600; }
+  .lab { color: var(--mute); font-size: 12px; }
+  .back { white-space: pre-wrap; font-size: 14px; }
+  .meta { grid-column: 1 / -1; color: var(--mute); font-size: 12px; }
+  .flag { margin-right: 8px; }
+  .flag.b { color: var(--bad); }
+  img.slide { max-width: 100%; border: 1px solid var(--line); border-radius: 4px; margin-top: 6px; }
+  ul.open { padding-left: 18px; font-size: 14px; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  td, th { text-align: left; vertical-align: top; border-top: 1px solid var(--line); padding: 6px 8px 6px 0; }
+  .score { white-space: nowrap; }
+</style>
+</head>
+<body>
+<h1>Karten aus Skript</h1>
+<div class="mute">Testseite für die Pipeline in <code>pipeline/</code>. Nutzt die KI-Schlüssel aus den Einstellungen der App auf diesem Gerät.</div>
+
+<div class="row">
+  <label>Skript (PDF)</label><input type="file" id="f-skript" accept=".pdf" multiple>
+  <label>Gastvortrag (PDF)</label><input type="file" id="f-gast" accept=".pdf" multiple>
+  <label>Altklausur (PDF)</label><input type="file" id="f-alt" accept=".pdf" multiple>
+  <label>Übungsklausur (PDF)</label><input type="file" id="f-uebung" accept=".pdf" multiple>
+  <label>Fragenkatalog (PDF)</label><input type="file" id="f-katalog" accept=".pdf" multiple>
+  <label>Kurstyp</label>
+  <select id="kurstyp">
+    <option value="hauptvorlesung_theorie">Hauptvorlesung Theorie</option>
+    <option value="hauptvorlesung_gesetz_standards">Hauptvorlesung Gesetz / Standards</option>
+    <option value="vorlesungsreihe_praxis">Vorlesungsreihe mit Praxisreferenten</option>
+  </select>
+  <label>Klausurtyp</label>
+  <select id="klausurtyp">
+    <option value="wissen">Reine Wissensklausur</option>
+    <option value="mit_rechenteil">Mit Rechenteil</option>
+  </select>
+  <label>Nur diese Folien</label><input type="text" id="range" placeholder="leer = alle, z. B. 326-389, 508-554">
+</div>
+<div class="mute" id="hint"></div>
+
+<div class="bar">
+  <button class="main" id="start">Start</button>
+  <button id="resume" disabled>Weiter</button>
+  <button id="download" disabled>Lauf als JSON speichern</button>
+  <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer"><span class="mute">Lauf laden</span><input type="file" id="load" accept=".json" style="display:none"></label>
+</div>
+<div id="status"></div>
+<div id="log"></div>
+
+<div id="out"></div>
+
+<h2>Vergleich mit eigenen Karten</h2>
+<div class="mute">Gold-Datei aus <code>testdaten/</code> laden. Für jede eigene Karte wird die ähnlichste generierte Karte im selben Folienbereich gezeigt. Die Ähnlichkeit zählt gemeinsame Wörter und ist nur ein Anhaltspunkt.</div>
+<div class="bar"><input type="file" id="gold" accept=".json"></div>
+<div id="cmp"></div>
+
+<script type="module">
+import { initPlatform } from '../js/platform.js';
+import * as store from '../js/store.js';
+import * as AI from '../js/ai.js';
+import * as PL from '../js/pipeline.js';
+import * as S from '../js/scriptcards.js';
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const KEY = 'lt-pipeline-job';
+let job = null, library = null, running = false;
+
+await initPlatform();
+await store.init();
+$('#hint').textContent = AI.aiReady() ? `KI: ${AI.providerLabel()}` : 'Keine KI eingerichtet. Erst in der App unter Settings einen Schlüssel eintragen.';
+try { const saved = localStorage.getItem(KEY); if (saved) { job = JSON.parse(saved); showJob(); } } catch { /* nothing saved */ }
+
+function setStatus(t, bad = false) { $('#status').innerHTML = `<span style="color:${bad ? 'var(--bad)' : 'inherit'}">${esc(t)}</span>`; }
+function addLog(m) { const el = $('#log'); el.textContent += m + '\n'; el.scrollTop = el.scrollHeight; }
+async function save(j) { try { localStorage.setItem(KEY, JSON.stringify(j)); } catch (e) { addLog('Zwischenstand zu groß für den Browserspeicher. Lauf als JSON speichern nutzen.'); } showJob(); }
+
+function parseRange(t) {
+  return String(t || '').split(',').map((x) => x.trim()).filter(Boolean).map((x) => { const [a, b] = x.split(/[-–]/).map((v) => parseInt(v, 10)); return { a, b: b || a }; }).filter((r) => r.a > 0 && r.b >= r.a);
+}
+
+async function readAll() {
+  library = new PL.Library();
+  const files = (id) => [...$(id).files];
+  const skripte = [...files('#f-skript').map((f) => [f, 'skript']), ...files('#f-gast').map((f) => [f, 'gastvortrag'])];
+  if (!skripte.length) throw new Error('Mindestens ein Skript auswählen.');
+  for (const [f, kind] of skripte) await library.addScript(f, kind, (p, t) => setStatus(`Lese ${f.name}: Seite ${p} von ${t}`));
+  const exams = [];
+  for (const [id, type] of [['#f-alt', 'altklausur'], ['#f-uebung', 'uebungsklausur'], ['#f-katalog', 'fragenkatalog']]) {
+    for (const f of files(id)) exams.push({ name: f.name, type, text: await library.readExam(f) });
+  }
+  return exams;
+}
+
+async function go(fresh) {
+  if (running) return;
+  if (!AI.aiReady()) { setStatus('Keine KI eingerichtet.', true); return; }
+  running = true; $('#start').disabled = true; $('#resume').disabled = true;
+  try {
+    if (fresh || !library) {
+      const exams = await readAll();
+      if (fresh) {
+        job = PL.newJob({ slides: library.slides, exams, meta: { kurstyp: $('#kurstyp').value, klausurtyp: $('#klausurtyp').value } });
+        $('#log').textContent = '';
+        const ranges = parseRange($('#range').value);
+        if (ranges.length) {
+          job.chapters = S.splitChapters(ranges.map((r, i) => ({ chapter_id: `K${i + 1}`, title: guessTitle(r), first_slide: r.a, last_slide: Math.min(r.b, job.slides.length) })), 60);
+          job.stage = 'questions';
+          job.meta.partial = true;
+          addLog(`Nur Folien ${ranges.map((r) => `${r.a}–${r.b}`).join(', ')}. Gliederung übersprungen.`);
+        }
+        await save(job);
+      }
+    }
+    setStatus('Läuft …');
+    await PL.run(job, { library, save, onLog: addLog });
+    setStatus(`Fertig. ${PL.result(job).cards.filter((c) => !c.struck).length} Karten.`);
+  } catch (e) {
+    const pause = ['limit', 'busy', 'auth'].includes(e?.kind);
+    setStatus(pause ? `Pausiert: ${e.message} Später auf Weiter tippen.` : `Fehler: ${e.message}`, true);
+    addLog(`Abbruch: ${e.message}`);
+    console.error(e);
+  } finally {
+    running = false; $('#start').disabled = false; $('#resume').disabled = !job || job.stage === 'done';
+    showJob();
+  }
+}
+
+// a chapter title for a slide range: the most frequent first line in it
+function guessTitle(r) {
+  const c = new Map();
+  for (const s of library.slides.slice(r.a - 1, r.b)) if (s.title && !/^agenda|^gliederung|^outline/i.test(s.title)) c.set(s.title, (c.get(s.title) || 0) + 1);
+  return [...c.entries()].sort((a, b) => b[1] - a[1])[0]?.[0]?.slice(0, 60) || `Folien ${r.a}–${r.b}`;
+}
+
+function showJob() {
+  if (!job) return;
+  $('#download').disabled = false;
+  $('#resume').disabled = running || job.stage === 'done';
+  const R = PL.result(job);
+  const live = R.cards.filter((c) => !c.struck);
+  let h = `<h2>Ergebnis · ${live.length} Karten${job.stage !== 'done' ? ` · Stand: ${esc(job.stage)}` : ''}</h2>`;
+  h += `<div class="mute">${job.slides.length} Folien · ${job.questions.length} Prüfungsfragen · Sprache ${esc(job.meta.sprache)}</div>`;
+  if (R.open.length) {
+    h += `<h2>Offene Punkte (${R.open.length})</h2><ul class="open">${R.open.map((o) => `<li><b>${esc({ not_in_script: 'Frage nicht im Skript', slide_without_card: 'Folie ohne Karte', question_without_card: 'Frage ohne Karte', not_covered: 'Bewusst ausgelassen', coverage_gap: 'Lücke im Abdeckungstest' }[o.kind])}</b> ${esc(o.ref)}${o.text ? ` · ${esc(o.text)}` : ''}</li>`).join('')}</ul>`;
+  }
+  for (const ch of R.chapters) {
+    if (!(ch.cards || []).length) continue;
+    h += `<h2>${esc(ch.chapter_id)} ${esc(ch.title)} <span class="mute">Folien ${ch.first_slide}–${ch.last_slide}</span></h2>`;
+    for (const c of ch.cards) {
+      const flags = [c.derived && 'abgeleitet', c.corrected && 'korrigiert', c.filled && 'nachgefüllt', c.merged && 'zusammengeführt'].filter(Boolean);
+      h += `<div class="card${c.struck ? ' struck' : ''}">
+        <div><div class="lab">${esc(c.chapter_label)}</div><div class="q">${esc(c.question)}</div></div>
+        <div><div class="back">${esc(c.back)}</div>${c.image_slide ? `<img class="slide" data-n="${c.image_slide}" alt="Folie ${c.image_slide}">` : ''}</div>
+        <div class="meta">${esc(c.card_key)} · Folien ${(c.source_slides || []).join(', ')}${(c.question_ids || []).length ? ` · Fragen ${c.question_ids.join(', ')}` : ''}
+          ${flags.map((f) => `<span class="flag">${f}</span>`).join('')}${c.struck ? `<span class="flag b">gestrichen: ${esc(c.note)}</span>` : ''}${c.corrected && c.note ? ` · ${esc(c.note)}` : ''}</div>
+      </div>`;
+    }
+  }
+  $('#out').innerHTML = h;
+  if (library) document.querySelectorAll('img.slide').forEach(async (im) => { im.src = await library.image(Number(im.dataset.n)); });
+  else document.querySelectorAll('img.slide').forEach((im) => im.replaceWith(Object.assign(document.createElement('div'), { className: 'lab', textContent: `[Folienbild ${im.dataset.n}, PDF für Vorschau neu auswählen]` })));
+}
+
+$('#start').onclick = () => go(true);
+$('#resume').onclick = () => go(false);
+$('#download').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(job, null, 1)], { type: 'application/json' }));
+  a.download = `karten-lauf-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.json`;
+  a.click();
+};
+$('#load').onchange = async (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  job = JSON.parse(await f.text()); await save(job);
+  setStatus('Lauf geladen. Für Folienbilder und zum Weitermachen dieselben PDFs auswählen, dann Weiter.');
+};
+
+$('#gold').onchange = async (e) => {
+  const f = e.target.files[0]; if (!f || !job) { $('#cmp').innerHTML = '<div class="mute">Erst einen Lauf starten oder laden.</div>'; return; }
+  const gold = JSON.parse(await f.text());
+  const [a, b] = gold.folien || [1, 1e9];
+  const mine = PL.result(job).cards.filter((c) => !c.struck && (c.source_slides || []).some((s) => s >= a && s <= b));
+  const rows = gold.cards.map((g) => {
+    const gc = { question: g.question, back: String(g.back).replace(/\[BILD\]/g, '') };
+    const best = mine.map((c) => ({ c, s: S.similarity(gc, c) })).sort((x, y) => y.s - x.s)[0];
+    return { g, best };
+  });
+  const hit = rows.filter((r) => r.best && r.best.s >= 0.35).length;
+  $('#cmp').innerHTML = `<p>${hit} von ${rows.length} eigenen Karten haben eine ähnliche generierte Karte (Wert ab 0,35). Generiert in diesem Bereich: ${mine.length}, eigene: ${rows.length}.</p>
+  <table><tr><th>Eigene Karte</th><th>Ähnlichste generierte</th><th class="score">Wert</th></tr>${rows.map((r) => `<tr><td>${esc(r.g.question)}</td><td>${r.best ? esc(r.best.c.question) : '–'}</td><td class="score">${r.best ? r.best.s.toFixed(2) : ''}</td></tr>`).join('')}</table>`;
+};
+</script>
+</body>
+</html>

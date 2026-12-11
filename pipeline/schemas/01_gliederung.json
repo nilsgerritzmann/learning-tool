@@ -1,0 +1,36 @@
+{
+  "type": "object",
+  "properties": {
+    "chapters": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "chapter_id": {
+            "type": "string",
+            "description": "K1, K2, ... in Reihenfolge"
+          },
+          "title": {
+            "type": "string",
+            "description": "Kapitelname, so kurz wie im Skript"
+          },
+          "first_slide": {
+            "type": "integer"
+          },
+          "last_slide": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "chapter_id",
+          "title",
+          "first_slide",
+          "last_slide"
+        ]
+      }
+    }
+  },
+  "required": [
+    "chapters"
+  ]
+}
