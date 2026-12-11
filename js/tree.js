@@ -35,7 +35,8 @@ export function pageIndex(pages, { maxHeadline = 70, maxLine = 900 } = {}) {
       groups.push({ head, from: page, to: page, lines: line ? [line] : [] });
     }
   });
-  const kept = groups.filter((g) => !ORGA.test(g.head));
+  // pages that are only a picture leave nothing but their page number as headline: no use to the AI
+  const kept = groups.filter((g) => !ORGA.test(g.head) && !(/^\d{1,4}$/.test(g.head.trim()) && !g.lines.length) && g.head.trim());
   const index = kept.map((g) => {
     const range = g.from === g.to ? `p. ${g.from}` : `p. ${g.from}–${g.to}`;
     return short(`${range} ${g.head}${g.lines.length ? ': ' + g.lines.join(' | ') : ''}`, maxLine);

@@ -290,7 +290,7 @@ export async function run(job, { library = null, save = async () => {}, onLog = 
         const shown = target.map(({ card_key, chapter_label, question, back, image_slide, source_slides, derived }) => ({ card_key, chapter_label, question, back, image_slide, source_slides, derived }));
         const r = await step('07_faktencheck', { KARTEN: JSON.stringify(shown), FOLIEN: S.slideBlock(chSlides, src) }, {
           images: await pics([...new Set([...target.map((c) => c.image_slide).filter(Boolean), ...src.filter((k) => job.slides[k - 1]?.heavy)])]),
-          check: (d) => S.checkFactcheck(d.checks, target), maxTokens: 12000, log,
+          check: (d) => S.checkFactcheck(d.checks, target), maxTokens: 5000, log,
         });
         if (r.data) w.cards = S.applyFactcheck(w.cards, r.data.checks);
       };
@@ -307,7 +307,7 @@ export async function run(job, { library = null, save = async () => {}, onLog = 
         const live = w.cards.filter((c) => !c.struck).map(({ card_key, question, back, image_slide }) => ({ card_key, question, back, image_slide }));
         const r = await step('08_abdeckungstest', {
           FRAGEN_DES_KAPITELS: qBlock, FOLIEN: S.slideBlock(chSlides, ans.length ? ans : w.keep), KARTEN: JSON.stringify(live),
-        }, { images: await pics(ans.filter((k) => job.slides[k - 1]?.heavy)), check: (d) => S.checkCoverage(d.results, qids), maxTokens: 8000, log });
+        }, { images: await pics(ans.filter((k) => job.slides[k - 1]?.heavy)), check: (d) => S.checkCoverage(d.results, qids), maxTokens: 3000, log });
         w.coverage = r.data?.results || [];
         w.missingPoints = S.missingPoints(w.coverage);
         if (w.missingPoints.length) {
@@ -474,7 +474,7 @@ export async function writeSection({ label, key = 'A', slides, questions = [], c
     const r = await step('07_faktencheck', {
       KARTEN: JSON.stringify(target.map(({ card_key, chapter_label, question, back, source_slides, derived }) => ({ card_key, chapter_label, question, back, source_slides, derived }))),
       FOLIEN: S.slideBlock(slides, src),
-    }, { images: await pics([...new Set([...target.map((c) => c.image_slide).filter(Boolean), ...src.filter((n) => heavy.includes(n))])]), check: (d) => S.checkFactcheck(d.checks, target), maxTokens: 12000, log });
+    }, { images: await pics([...new Set([...target.map((c) => c.image_slide).filter(Boolean), ...src.filter((n) => heavy.includes(n))])]), check: (d) => S.checkFactcheck(d.checks, target), maxTokens: 5000, log });
     calls++;
     if (r.data) cards = S.applyFactcheck(cards, r.data.checks);
   };
@@ -487,7 +487,7 @@ export async function writeSection({ label, key = 'A', slides, questions = [], c
     const r = await step('08_abdeckungstest', {
       FRAGEN_DES_KAPITELS: qBlock, FOLIEN: S.slideBlock(slides, ans.length ? ans : null),
       KARTEN: JSON.stringify(cards.filter((c) => !c.struck).map(({ card_key, question, back }) => ({ card_key, question, back }))),
-    }, { check: (d) => S.checkCoverage(d.results, qids), maxTokens: 8000, log });
+    }, { check: (d) => S.checkCoverage(d.results, qids), maxTokens: 3000, log });
     calls++;
     gaps = S.missingPoints(r.data?.results || []);
     if (gaps.length) {

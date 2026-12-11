@@ -70,3 +70,9 @@ test('edited tree text is read back with pages taken out of the titles', () => {
   assert.deepEqual(edited[1].sections[0].concepts, [{ title: 'Loose concept', page: 0 }]);
   assert.deepEqual(edited[1].sections[1], { title: 'Real', from: 20, to: 21, concepts: [] });
 });
+
+test('pages with only a page number are left out of the index', () => {
+  const { index } = pageIndex([slide('Intro', 'Text'), slide('26', ''), slide('Chart', '')]);
+  assert.doesNotMatch(index, /p\. 2 26/);
+  assert.match(index, /p\. 3 Chart/);
+});
