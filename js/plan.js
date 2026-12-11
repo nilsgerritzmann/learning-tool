@@ -144,8 +144,8 @@ export function topicPlan(topic, now = new Date()) {
   const withCards = ls.filter((l) => cards.some((c) => c.conceptId === l.id && c.status !== 'suspended'));
   const missing = ls.filter((l) => !started.has(l.id));
   const measured = withCards.length >= 3 ? cards.filter((c) => c.status !== 'suspended').length / withCards.length : null;
-  // without history: about one card per unit of a module, at least 2
-  const guess = (l) => Math.max(2, l.units?.length || 0);
+  // without history: a section of a script about one card per 2.5 pages (or one per concept), a PL-300 module one per unit, at least 2
+  const guess = (l) => Math.max(2, l.units?.length || 0, (l.concepts || []).length, Array.isArray(l.pages) ? Math.round((l.pages[1] - l.pages[0] + 1) / 2.5) : 0);
   const perConcept = measured ?? (missing.length ? missing.reduce((a, l) => a + guess(l), 0) / missing.length : 2);
   const missingConcepts = missing.length;
   const estimatedMissing = Math.round(measured != null ? missingConcepts * measured : missing.reduce((a, l) => a + guess(l), 0));
