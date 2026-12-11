@@ -863,6 +863,7 @@ function emptyCardsHint(c) {
   const from = c.pages ? `pages ${c.pages[0]}–${c.pages[1]} of the script` : 'the material of this module';
   if (g?.state === 'review') return `<div class="empty-hint panel"><p>${g.n || ''} cards wait for your check.</p><p><a class="btn primary small" href="#review-${c.id}">Check them</a></p></div>`;
   if (g && ['queued', 'running'].includes(g.state)) return `<div class="empty-hint panel"><p>Cards are being written from ${from}.</p><p class="sub">They show up here for a check when they are ready.</p></div>`;
+  if (g?.state === 'done' && !g.n) return `<div class="empty-hint panel"><p>Nothing to learn here: ${from} hold only examples, figures or organisation.</p>${(g.open || []).length ? `<p class="sub">${g.open.slice(0, 4).map(esc).join('<br>')}</p>` : ''}<p><button class="btn small" id="gen-now">Write cards anyway</button></p></div>`;
   if (g?.state === 'paused') return `<div class="empty-hint panel"><p>Paused: ${esc(g.error || 'the AI is resting')}.</p><p><button class="btn small" id="gen-now">Try again</button></p></div>`;
   if (Q.hasMaterial(c.topicId) && (Q.materialMap(c.topicId).get(c.id) || []).length) return `<div class="empty-hint panel"><p>No cards yet. They are written from ${from} when your plan needs them.</p><p><button class="btn primary small" id="gen-now">${icon('plus')} Write the cards now</button></p></div>`;
   return `<div class="empty-hint panel"><p>No cards yet.</p><p class="sub">Press <b>Add knowledge</b> and paste a text, a link or a screenshot.${(c.units || []).length ? ' Or use <b>Make cards from it</b> next to a unit.' : ''}</p></div>`;
@@ -937,7 +938,7 @@ function renderConcept(id) {
     <nav class="row between pager">${prev ? `<a href="#concept-${prev.id}">← ${esc(prev.title)}</a>` : '<span></span>'}${next ? `<a href="#concept-${next.id}">${esc(next.title)} →</a>` : '<span></span>'}</nav>`;
 
   $('#add-here').onclick = () => openAdd({ conceptId: id });
-  $('#gen-now') && ($('#gen-now').onclick = async () => { if (!AI.aiReady()) return toast('Set up an AI key in the settings first.', { type: 'bad' }); if (c.gen?.state === 'paused') await Q.resume({ force: true }); else await Q.enqueue(id); toast('Writing the cards. They show up here for a check.'); rerender(); });
+  $('#gen-now') && ($('#gen-now').onclick = async () => { if (!AI.aiReady()) return toast('Set up an AI key in the settings first.', { type: 'bad' }); if (c.gen?.state === 'paused') await Q.resume({ force: true }); else { if (c.gen?.state === 'done') await M.setGen(id, null); await Q.enqueue(id); } toast('Writing the cards. They show up here for a check.'); rerender(); });
   $$('[data-unit]').forEach((b) => (b.onclick = () => { const u = units[Number(b.dataset.unit)]; openAdd({ conceptId: id, url: u.url }); }));
   $('#drill') && ($('#drill').onclick = () => startDrill([id]));
   $('#edit-note') && ($('#edit-note').onclick = () => { editingNote = true; rerender(); });

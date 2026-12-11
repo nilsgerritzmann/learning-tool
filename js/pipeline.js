@@ -439,7 +439,11 @@ export async function writeSection({ label, key = 'A', slides, questions = [], c
   calls++;
   let cards = gen.data?.cards || [];
   let notCovered = gen.data?.not_covered || [];
-  if (!cards.length) throw new AI.AIError('No card came back for this section.', 'other');
+  if (!cards.length) {
+    // a section of only examples, statistics or organisation has nothing to learn: that is an answer, not a failure
+    if (gen.data && notCovered.length && !questions.length) return { cards: [], open: notCovered.slice(0, 8).map((x) => `Page ${x.slide}: ${x.reason}`), calls, skipped: notCovered };
+    throw new AI.AIError('No card came back for this section.', 'other');
+  }
 
   const fill = async (points = []) => {
     const c = check(cards, notCovered);

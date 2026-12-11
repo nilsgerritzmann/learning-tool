@@ -214,8 +214,8 @@ async function writeWithPipeline(topic, concept) {
     cards.push(...res.cards.map((c) => ({ ...c, sourceIds: src })));
     open.push(...res.open);
   }
-  if (!cards.length) throw new AI.AIError('No card came back for this section.', 'other');
   if (!get('concepts', concept.id)) return; // the section was deleted while its cards were written
+  if (!cards.length) { await M.setGen(concept.id, { state: 'done', n: 0, open, at: nowIso() }); return; }
   await M.addDrafts(concept, cards);
   await M.setGen(concept.id, { state: 'review', n: cards.length, open, at: nowIso() });
 }
