@@ -136,3 +136,27 @@ test('language of the slides', () => {
   assert.equal(S.guessLanguage('Die Rückstellung wird für die Periode gebildet und ist nicht ...'), 'de');
   assert.equal(S.guessLanguage('The resource-based view focuses on the strengths of the firm and its resources.'), 'en');
 });
+
+test('fitAssignments follows the slide numbers and leaves out questions outside a partial run', () => {
+  const chapters = [{ chapter_id: 'A', first_slide: 10, last_slide: 20 }, { chapter_id: 'B', first_slide: 30, last_slide: 40 }];
+  const list = [
+    { qid: 'q1', chapter_ids: ['A'], slides: [35], in_script: true },
+    { qid: 'q2', chapter_ids: ['A'], slides: [3, 4], in_script: true },
+    { qid: 'q3', chapter_ids: ['B'], slides: [], in_script: true },
+    { qid: 'q4', chapter_ids: ['A'], slides: [15, 32], in_script: true },
+  ];
+  const out = S.fitAssignments(list, chapters, { partial: true });
+  assert.deepEqual(out[0].chapter_ids, ['B']);
+  assert.deepEqual(out[1].chapter_ids, []);
+  assert.equal(out[1].in_script, false);
+  assert.deepEqual(out[2].chapter_ids, ['B']);
+  assert.deepEqual(out[3].chapter_ids, ['A', 'B']);
+  assert.deepEqual(S.fitAssignments(list, chapters)[1].chapter_ids, ['A'], 'a full run keeps the choice of the AI');
+});
+
+test('a question only brings slides of its own chapter', () => {
+  const chapters = [{ chapter_id: 'A', first_slide: 10, last_slide: 20 }];
+  const by = S.questionsByChapter([{ qid: 'q', text: 't' }], [{ qid: 'q', chapter_ids: ['A'], slides: [5, 12] }], chapters);
+  assert.deepEqual(by.get('A')[0].slides, [12]);
+  assert.deepEqual(S.keepSlides([{ slide: 11, decision: 'karte' }], [{ slides: [5, 12] }], 10, 20), [11, 12]);
+});

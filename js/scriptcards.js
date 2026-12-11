@@ -152,15 +152,37 @@ export function checkAssignments(list, qids, chapters, n) {
   return p;
 }
 
-/** Questions per chapter: Map(chapter_id -> [question]). questions carry qid and text. */
-export function questionsByChapter(questions, assignments) {
+/**
+ * Trust the slide numbers over the chapter names: a question goes to the chapters its answer slides lie in.
+ * partial: only some chapters are worked on, so a question whose slides all lie elsewhere is left out of this run.
+ * Questions without slide numbers keep the chapters the AI named.
+ */
+export function fitAssignments(list, chapters, { partial = false } = {}) {
+  const ranged = chapters.filter((c) => c.first_slide && c.last_slide);
+  if (!ranged.length) return list;
+  return list.map((a) => {
+    const slides = a.slides || [];
+    if (!slides.length) return a;
+    const hit = ranged.filter((c) => slides.some((n) => n >= c.first_slide && n <= c.last_slide)).map((c) => c.chapter_id);
+    if (hit.length) return { ...a, chapter_ids: hit };
+    if (partial) return { ...a, chapter_ids: [], in_script: false, note: 'außerhalb der bearbeiteten Folien' };
+    return a;
+  });
+}
+
+/** Questions per chapter: Map(chapter_id -> [question]). questions carry qid and text. With chapters, a question only
+ * carries the slides that lie in that chapter. */
+export function questionsByChapter(questions, assignments, chapters = []) {
   const byQ = new Map(assignments.map((a) => [a.qid, a]));
+  const range = new Map(chapters.filter((c) => c.first_slide && c.last_slide).map((c) => [c.chapter_id, c]));
   const out = new Map();
   for (const q of questions) {
     const a = byQ.get(q.qid);
     for (const c of a?.chapter_ids || []) {
       if (!out.has(c)) out.set(c, []);
-      out.get(c).push({ ...q, slides: a.slides || [] });
+      const r = range.get(c);
+      const slides = (a.slides || []).filter((n) => !r || (n >= r.first_slide && n <= r.last_slide));
+      out.get(c).push({ ...q, slides });
     }
   }
   return out;
@@ -193,10 +215,11 @@ export function checkClassification(list, from, to, questions = []) {
 }
 
 /** Slides marked "karte", after the check above. Slides of questions are added even if the AI skipped them. */
-export function keepSlides(list, questions = []) {
+export function keepSlides(list, questions = [], from = -Infinity, to = Infinity) {
   const keep = new Set(list.filter((x) => x.decision === 'karte').map((x) => x.slide));
   const skip = new Map(list.map((x) => [x.slide, x]));
   for (const q of questions) for (const s of q.slides || []) {
+    if (s < from || s > to) continue; // another chapter's slide
     const x = skip.get(s);
     if (!x || (x.skip_reason !== 'rechenbeispiel_uebung' && x.skip_reason !== 'duplikat_folie')) keep.add(s);
   }

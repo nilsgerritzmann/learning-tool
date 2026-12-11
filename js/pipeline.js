@@ -202,7 +202,7 @@ export async function run(job, { library = null, save = async () => {}, onLog = 
         appendText: job.meta.partial ? 'Hinweis: In diesem Lauf werden nur die oben genannten Kapitel bearbeitet. Liegt die Antwort einer Frage außerhalb dieser Kapitel, setze chapter_ids auf [], in_script auf false und note auf "außerhalb der bearbeiteten Folien".' : '',
         check: (d) => S.checkAssignments(d.assignments, qids, job.chapters, n), maxTokens: 8000, log,
       });
-      job.assignments = (r.data?.assignments || []).filter((x) => qids.includes(x.qid));
+      job.assignments = S.fitAssignments((r.data?.assignments || []).filter((x) => qids.includes(x.qid)), job.chapters, { partial: !!job.meta.partial });
       for (const q of qids) if (!job.assignments.some((x) => x.qid === q)) job.assignments.push({ qid: q, chapter_ids: [], slides: [], in_script: false, note: 'Keine Zuordnung gefunden.' });
     }
     job.stage = 'chapterwork';
@@ -211,7 +211,7 @@ export async function run(job, { library = null, save = async () => {}, onLog = 
 
   // E to I per chapter
   if (job.stage === 'chapterwork') {
-    const byCh = S.questionsByChapter(job.questions, job.assignments);
+    const byCh = S.questionsByChapter(job.questions, job.assignments, job.chapters);
     for (const ch of job.chapters) {
       const w = job.work[ch.chapter_id] || (job.work[ch.chapter_id] = { stage: 'classify' });
       if (w.stage === 'done') continue;
@@ -232,7 +232,7 @@ export async function run(job, { library = null, save = async () => {}, onLog = 
         // a slide without an entry is kept: losing nothing beats a short deck
         for (let s = from; s <= to; s++) if (!list.some((x) => x.slide === s)) list.push({ slide: s, decision: 'karte', topic: '', question_ids: [] });
         w.classification = list;
-        w.keep = S.keepSlides(list, qs);
+        w.keep = S.keepSlides(list, qs, from, to);
         w.stage = 'generate';
         await save(job);
         await sleep(GAP_MS);
@@ -398,7 +398,7 @@ export async function examQuestions({ exams, modules, slides = [], log = () => {
     FOLIENTITEL: slides.length ? S.titleBlock(slides) : '(Das Material hat keine Foliennummern. Lass slides leer.)',
     FRAGEN: JSON.stringify(questions.map(({ qid, text, kind }) => ({ qid, text, kind }))),
   }, { check: (d) => S.checkAssignments(d.assignments, qids, chapters, n), maxTokens: 8000, log });
-  const by = new Map((r.data?.assignments || []).map((a) => [a.qid, a]));
+  const by = new Map(S.fitAssignments(r.data?.assignments || [], chapters).map((a) => [a.qid, a]));
   return questions.map((q) => {
     const a = by.get(q.qid);
     return { qid: q.qid, text: q.text, kind: q.kind, doc: q.doc, moduleKeys: a?.chapter_ids || [], slides: a?.slides || [], inScript: a ? !!a.in_script : false, note: a?.note || '' };
