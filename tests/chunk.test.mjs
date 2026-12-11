@@ -57,3 +57,13 @@ test('budget grows with the material and stops at the cap', () => {
   assert.equal(budgetFor(2100), 6);
   assert.equal(budgetFor(100000), CAP);
 });
+
+import { assignByPages } from '../js/chunk.js';
+
+test('pages go to the module whose range holds them', () => {
+  const src = { id: 's1', title: 'Script', sections: [{ title: 'Title', text: '' }, { title: 'Outline', text: 'x' }, { title: 'A', text: 'a' }, { title: 'B', text: 'b' }, { title: 'Gap', text: 'g' }, { title: 'C', text: 'c' }] };
+  const map = assignByPages([{ id: 'm1', pages: [3, 4] }, { id: 'm2', pages: [6, 6] }], src);
+  assert.deepEqual(map.get('m1').map((x) => x.title), ['A', 'B', 'Gap']);
+  assert.deepEqual(map.get('m2').map((x) => x.title), ['C']);
+  assert.equal(map.get('m1')[0].sourceId, 's1');
+});

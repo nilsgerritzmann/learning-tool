@@ -178,4 +178,4 @@ Abweichungen von dieser Anleitung
 Noch nicht gebaut
 - Einbau in "New topic" und in die bestehende Prüfansicht der Entwürfe (`queue.js`, `model.addDrafts`).
 - Folienbilder als Bild auf der Kartenrückseite im Deck.
-- Verbindung mit `buildTree` (Kapitel, Abschnitte und Konzepte mit Seitenbereichen). Die Kapitel aus `buildTree` können Schritt B ersetzen und die Karten den Konzepten zuordnen.
+- Verbindung mit `buildTree`. Seit Version 2.7 baut "New topic" aus einem einzelnen Skript einen Wissensbaum (Kapitel, Abschnitte mit Seiten, Konzepte). Die Pipeline nutzt das noch nicht.

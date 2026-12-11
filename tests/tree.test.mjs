@@ -56,3 +56,17 @@ test('a clean tree has no problems and prints as indented text', () => {
   assert.deepEqual(checkTree(tree, 8), []);
   assert.equal(treeText(tree), '# Foundations\n## Key concepts (p. 4–6)\n- Accountability (p. 4)\n- Stakeholders (p. 5)');
 });
+
+import { parseTreeText } from '../js/tree.js';
+
+test('edited tree text is read back with pages taken out of the titles', () => {
+  const tree = [{ title: 'Foundations', sections: [{ title: 'Key concepts', from: 4, to: 6, concepts: [{ title: 'Accountability', page: 4 }, { title: 'Stakeholders', page: 5 }] }] },
+    { title: 'Climate', sections: [{ title: 'Scope 3', from: 8, to: 8, concepts: [{ title: 'GHG Protocol', page: 0 }] }] }];
+  assert.deepEqual(parseTreeText(treeText(tree)), tree);
+  const edited = parseTreeText('## Lonely section (S. 10–12)\n- Idea (p. 11)\n# Chapter two\n- Loose concept\n\n## Real (pp. 20-21)');
+  assert.equal(edited.length, 2);
+  assert.deepEqual(edited[0], { title: 'Lonely section', sections: [{ title: 'Lonely section', from: 10, to: 12, concepts: [{ title: 'Idea', page: 11 }] }] });
+  assert.equal(edited[1].sections[0].title, 'Chapter two');
+  assert.deepEqual(edited[1].sections[0].concepts, [{ title: 'Loose concept', page: 0 }]);
+  assert.deepEqual(edited[1].sections[1], { title: 'Real', from: 20, to: 21, concepts: [] });
+});

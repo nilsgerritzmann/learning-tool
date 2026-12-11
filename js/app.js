@@ -8,6 +8,7 @@ import * as Q from './queue.js';
 import { VERSION, VERSION_DATE } from './version.js';
 import { readFile, ACCEPT } from './files.js';
 import { correctSet, isMulti, isRight } from './exam.js';
+import { treeText, parseTreeText } from './tree.js';
 import { GRADES, Rating, preview, humanInterval, recall, isNew } from './srs.js';
 import { $, $$, esc, md, pct, fmtDate, relDue, bar, masteryColor, toast, modal, closeModal, confirmBox, promptBox, busy, attachSmartPaste } from './ui.js';
 import { platform, initPlatform, isArtifact, isWeb, canFetchPages, fetchPage, saveImage, downloadText, drawIcon } from './platform.js';
@@ -379,7 +380,7 @@ const BUCKETS = [
 ];
 // Kept between renders so leaving the page does not throw away what was read.
 let draft = null;
-const newDraft = () => ({ name: '', deadline: '', files: [], outline: null, reading: '' });
+const newDraft = () => ({ name: '', deadline: '', files: [], outline: null, tree: null, reading: '' });
 
 /** New topic opens as a dialog with the full flow inside: documents, outline check, template. */
 function openNewTopic() {
@@ -388,11 +389,11 @@ function openNewTopic() {
   renderNewTopic();
 }
 const paint = (html) => { const h = $('#nt-host'); (h || view()).innerHTML = html; };
-const redraw = () => ($('#nt-host') ? (draft?.outline ? renderOutlineCheck() : renderNewTopic()) : route());
+const redraw = () => ($('#nt-host') ? (draft?.outline || draft?.tree ? renderOutlineCheck() : renderNewTopic()) : route());
 
 function renderNewTopic() {
   if (!draft) draft = newDraft();
-  if (draft.outline) return renderOutlineCheck();
+  if (draft.outline || draft.tree) return renderOutlineCheck();
   const hasPl = all('topics').some((t) => t.name === 'PL-300 Power BI Data Analyst');
   const n = draft.files.length;
   const zone = ([key, title, hint]) => {
@@ -453,14 +454,27 @@ function renderNewTopic() {
     if (!AI.aiReady()) return toast('Set up an AI key in the settings first, or start empty.', { type: 'bad' });
     busy(e.target, true, 'Reading the structure…');
     try {
-      draft.outline = await AI.buildOutline({ name: draft.name, sources: draft.files });
+      const script = scriptOf(draft);
+      if (script) draft.tree = await AI.buildTree({ name: draft.name, source: script });
+      else draft.outline = await AI.buildOutline({ name: draft.name, sources: draft.files });
       redraw();
     } catch (err) { toast(err.message, { type: 'bad', ms: 7000 }); busy(e.target, false); }
   };
 }
 
+/**
+ * One lecture script and no outline document: the path is built as a knowledge tree (chapters, sections with pages, concepts).
+ * Several documents, a syllabus or only exams: the plain outline as before.
+ */
+function scriptOf(d) {
+  const mats = d.files.filter((f) => f.bucket === 'material');
+  const others = d.files.filter((f) => f.bucket === 'other');
+  return mats.length === 1 && !others.length && ['pdf', 'pptx', 'docx'].includes(mats[0].kind) && mats[0].sections?.length ? mats[0] : null;
+}
+
 /** Step two: the generated path as plain text, so fixing it is just typing. */
 function renderOutlineCheck() {
+  if (draft.tree) return renderTreeCheck();
   const text = AI.outlineText(draft.outline);
   const parts = draft.outline.length;
   const mods = draft.outline.reduce((a, p) => a + p.modules.length, 0);
@@ -473,7 +487,7 @@ function renderOutlineCheck() {
       <div class="row gap wrap"><button class="btn primary" id="make">Create topic</button><button class="btn" id="again">Build it again</button><button class="btn" id="back">Back to the documents</button></div>
     </div>`);
   $('#nt-close') && ($('#nt-close').onclick = closeModal);
-  $('#back').onclick = () => { draft.outline = null; redraw(); };
+  $('#back').onclick = () => { draft.outline = null; draft.tree = null; redraw(); };
   $('#again').onclick = async (e) => { busy(e.target, true, 'Reading…'); try { draft.outline = await AI.buildOutline({ name: draft.name, sources: draft.files }); redraw(); } catch (err) { toast(err.message, { type: 'bad' }); busy(e.target, false); } };
   $('#make').onclick = async (e) => {
     busy(e.target, true, 'Creating…');
@@ -483,6 +497,35 @@ function renderOutlineCheck() {
     draft = null;
     const started = AI.aiReady() && d.files.some((f) => f.bucket !== 'exam' && f.sections?.length) ? await Q.planQueue(t) : 0;
     toast(started ? `${d.name} created. Cards for the first modules are being written.` : `${d.name} created. Open a module and add its material.`);
+    go(`#topic-${t.id}`);
+  };
+}
+
+/** Step two for a script: the knowledge tree as text. "#" chapter, "##" section with its pages, "-" concept. */
+function renderTreeCheck() {
+  const tree = draft.tree;
+  const secs = tree.reduce((a, c) => a + c.sections.length, 0);
+  const cons = tree.reduce((a, c) => a + c.sections.reduce((b, s) => b + s.concepts.length, 0), 0);
+  paint(`
+    <header class="page-head"><div><p class="eyebrow">${esc(draft.name)}</p><h1>Check the knowledge tree</h1>
+      <p class="sub">${tree.length} chapters, ${secs} sections and ${cons} concepts, read from ${esc(scriptOf(draft)?.name || 'the script')}. Fix anything that is wrong. "#" is a chapter, "##" a section with its pages, "-" a concept. Cards are made per section.</p></div></header>
+    <div class="panel form">
+      <textarea id="ol" rows="22" spellcheck="false">${esc(treeText(tree))}</textarea>
+      <div class="row gap wrap"><button class="btn primary" id="make">Create topic</button><button class="btn" id="again">Build it again</button><button class="btn" id="back">Back to the documents</button></div>
+    </div>`);
+  $('#nt-close') && ($('#nt-close').onclick = closeModal);
+  $('#back').onclick = () => { draft.tree = null; redraw(); };
+  $('#again').onclick = async (e) => { busy(e.target, true, 'Reading…'); try { draft.tree = await AI.buildTree({ name: draft.name, source: scriptOf(draft) }); redraw(); } catch (err) { toast(err.message, { type: 'bad' }); busy(e.target, false); } };
+  $('#make').onclick = async (e) => {
+    const edited = parseTreeText($('#ol').value);
+    if (!edited.length) return toast('The tree is empty. Keep at least one "##" section.', { type: 'bad' });
+    busy(e.target, true, 'Creating…');
+    const d = draft;
+    const t = await M.createTopicFromTree({ name: d.name, deadline: d.deadline, tree: edited });
+    await saveSources(t.id, d.files);
+    draft = null;
+    const started = AI.aiReady() ? await Q.planQueue(t) : 0;
+    toast(started ? `${d.name} created. Cards for the first sections are being written.` : `${d.name} created.`);
     go(`#topic-${t.id}`);
   };
 }

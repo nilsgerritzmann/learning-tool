@@ -97,3 +97,39 @@ export const treeText = (tree) => tree.map((c) => [`# ${c.title}`, ...c.sections
   `## ${s.title} (p. ${s.from === s.to ? s.from : `${s.from}–${s.to}`})`,
   ...s.concepts.map((k) => `- ${k.title}${k.page ? ` (p. ${k.page})` : ''}`),
 ])].join('\n')).join('\n');
+
+const PAGES = /\s*\((?:p|pp|s|seite|page)\.?\s*(\d+)(?:\s*[–-]\s*(\d+))?\)\s*$/i;
+
+/**
+ * Read the tree back from the text the person edited: "# chapter", "## section (p. a–b)", "- concept (p. n)".
+ * Page notes in brackets are taken out of the titles again. A section without a chapter goes into a chapter of the
+ * same name, a concept without a section into a section named like its chapter. Returns the shape of readTree.
+ */
+export function parseTreeText(text) {
+  const out = [];
+  let ch = null, sec = null;
+  const pages = (s) => { const m = s.match(PAGES); return m ? { title: s.replace(PAGES, '').trim(), a: Number(m[1]), b: Number(m[2] || m[1]) } : { title: s.trim(), a: 0, b: 0 }; };
+  for (const raw of String(text || '').replace(/\r/g, '').split('\n')) {
+    const line = raw.trim();
+    if (!line) continue;
+    let m;
+    if ((m = line.match(/^##+\s+(.*)$/))) {
+      const p = pages(m[1]);
+      if (!p.title) continue;
+      if (!ch) { ch = { title: p.title, sections: [] }; out.push(ch); }
+      sec = { title: p.title, from: p.a, to: p.b, concepts: [] };
+      ch.sections.push(sec);
+    } else if ((m = line.match(/^#\s+(.*)$/))) {
+      const t = pages(m[1]).title;
+      if (!t) continue;
+      ch = { title: t, sections: [] }; out.push(ch); sec = null;
+    } else {
+      const p = pages(line.replace(/^([-*+•]|\d+[.)])\s+/, ''));
+      if (!p.title) continue;
+      if (!ch) { ch = { title: p.title, sections: [] }; out.push(ch); }
+      if (!sec) { sec = { title: ch.title, from: 0, to: 0, concepts: [] }; ch.sections.push(sec); }
+      sec.concepts.push({ title: p.title, page: p.a });
+    }
+  }
+  return out.filter((c) => c.sections.length);
+}

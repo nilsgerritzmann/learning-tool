@@ -6,7 +6,7 @@ import { all, get } from './store.js';
 import * as P from './plan.js';
 import * as M from './model.js';
 import * as AI from './ai.js';
-import { assignSections, piecesOf, allot, budgetFor, CAP } from './chunk.js';
+import { assignSections, assignByPages, piecesOf, allot, budgetFor, CAP } from './chunk.js';
 
 export { CAP };
 const GAP_MS = 1500;           // pause between two requests, to be gentle with free limits
@@ -33,8 +33,15 @@ function sourcesOf(topicId) {
 
 /** Sections of the uploaded documents that belong to each module of a topic: Map(moduleId -> sections). */
 export function materialMap(topicId) {
-  const mods = orderedLeaves(topicId).map((l) => ({ id: l.id, title: l.title, units: l.units }));
-  return assignSections(mods, sourcesOf(topicId));
+  const leaves = orderedLeaves(topicId);
+  const sources = sourcesOf(topicId);
+  // a topic built from one script with buildTree knows the pages of each section
+  const material = sources.filter((s) => get('snippets', s.id)?.bucket === 'material');
+  if (material.length === 1 && leaves.length && leaves.every((l) => Array.isArray(l.pages) && l.pages[0] > 0)) {
+    return assignByPages(leaves.map((l) => ({ id: l.id, pages: l.pages })), material[0]);
+  }
+  const mods = leaves.map((l) => ({ id: l.id, title: l.title, units: l.units }));
+  return assignSections(mods, sources);
 }
 
 export function hasMaterial(topicId) { return sourcesOf(topicId).length > 0; }
@@ -122,7 +129,7 @@ async function writeModule(concept) {
   const out = [];
   for (let i = 0; i < pieces.length; i++) {
     if (i) await sleep(GAP_MS);
-    const cards = await AI.makeCards({ topic, path: P.pathOf(concept), concept, text: pieces[i].text, depth: concept.depth || 'core', exactly: counts[i], existing: [...existing, ...out.map((c) => c.front)] });
+    const cards = await AI.makeCards({ topic, path: P.pathOf(concept), concept, concepts: concept.concepts || [], text: pieces[i].text, depth: concept.depth || 'core', exactly: counts[i], existing: [...existing, ...out.map((c) => c.front)] });
     out.push(...cards.map((c) => ({ ...c, sourceIds: pieces[i].sourceIds })));
   }
   const cards = out.slice(0, CAP);

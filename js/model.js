@@ -141,6 +141,27 @@ export async function createTopicFromOutline({ name, goal, deadline, outline }) 
   return t;
 }
 
+/**
+ * A topic from a knowledge tree (ai.buildTree): chapters and sections become nodes as usual, cards hang at the sections.
+ * Each section keeps its page range ("pages") and its concepts as a field, like the units of PL-300 modules.
+ * tree: [{ title, sections: [{ title, from, to, concepts: [{ title, page }] }] }]
+ */
+export async function createTopicFromTree({ name, goal = '', deadline = '', tree }) {
+  const t = await createTopic({ name, goal, deadline });
+  const rows = [];
+  (tree || []).forEach((ch, i) => {
+    const chapter = conceptRecord(t.id, null, ch.title, i);
+    rows.push(chapter);
+    (ch.sections || []).forEach((s, j) => {
+      const extra = { concepts: (s.concepts || []).map((k) => ({ title: k.title, page: k.page || 0 })) };
+      if (s.from > 0) extra.pages = [s.from, s.to >= s.from ? s.to : s.from];
+      rows.push(conceptRecord(t.id, chapter.id, s.title, j, extra));
+    });
+  });
+  await putMany('concepts', rows);
+  return t;
+}
+
 // ---------- concepts (manual tree editing) ----------
 export async function addConcept(topicId, parentId, title) {
   const order = childrenOf(topicId, parentId).length;
@@ -206,7 +227,7 @@ function cardRecord(concept, c, status, origin) {
     type: c.type === 'mc' ? 'mc' : 'flashcard',
     front: c.front || '', back: c.back || '',
     options: c.type === 'mc' ? c.options : [], correct: c.type === 'mc' ? c.correct : 0,
-    explanation: c.explanation || '', image: c.image || '',
+    explanation: c.explanation || '', image: c.image || '', concept: c.concept || '',
     sourceIds: c.sourceIds || [], status, origin, srs: newSrs(), createdAt: now(),
   };
 }

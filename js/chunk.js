@@ -41,6 +41,26 @@ export function assignSections(modules, sources) {
   return out;
 }
 
+/**
+ * Sort the pages of one script into modules by their page ranges, for topics built with buildTree.
+ * modules: [{ id, pages: [from, to] }], source: { id, title, sections } with one section per page (page = index + 1).
+ * Pages outside every range go to the module before them, so nothing is lost. Same return shape as assignSections.
+ */
+export function assignByPages(modules, source) {
+  const out = new Map(modules.map((m) => [m.id, []]));
+  const ranged = modules.filter((m) => Array.isArray(m.pages) && m.pages[0] > 0).sort((a, b) => a.pages[0] - b.pages[0]);
+  if (!ranged.length || !source) return out;
+  (source.sections || []).forEach((sec, i) => {
+    const page = i + 1;
+    if (!(sec.text || '').trim() && !(sec.title || '').trim()) return;
+    let target = ranged.find((m) => page >= m.pages[0] && page <= (m.pages[1] || m.pages[0]));
+    if (!target) target = [...ranged].reverse().find((m) => m.pages[0] <= page);
+    if (!target) return; // before the first range: title page, outline, organisation
+    out.get(target.id).push({ sourceId: source.id, source: source.title, title: sec.title || '', text: sec.text || '' });
+  });
+  return out;
+}
+
 const block = (s) => [s.title ? `## ${s.title}` : '', s.text].filter(Boolean).join('\n');
 
 /** Cut the sections of one module into at most `maxPieces` pieces of about `max` characters, at section borders. */

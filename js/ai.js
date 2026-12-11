@@ -473,6 +473,7 @@ const CARD_RULES = `Rules for knowledge cards:
 - Prefer questions that check understanding: "what is", "when would you use", "what is the difference between", "what happens if".
 - Every card stands alone: never write "according to the text" or refer to the material.
 - Only use what the material says. If the material is empty, use well-established knowledge of the topic.
+- No calculation exercises: never ask the learner to compute a number from given figures. A formula, what it measures and how to read the result are fine on a card.
 - Write in English.
 
 Examples of good cards:
@@ -488,8 +489,9 @@ Examples of bad cards and why:
  * exactly: make exactly this many cards (e.g. 1 for the fast way); otherwise the depth decides the range.
  * Returns [{type:'flashcard', front, back}]
  */
-export async function makeCards({ topic, path, concept, text = '', images = [], depth = 'core', exactly = 0, existing = [] }) {
+export async function makeCards({ topic, path, concept, concepts = [], text = '', images = [], depth = 'core', exactly = 0, existing = [] }) {
   const d = DEPTHS[depth] || DEPTHS.core;
+  const names = (concepts || []).map((c) => String(c?.title ?? c ?? '').trim()).filter(Boolean);
   const oneWords = { core: 40, exam: 60, deep: 90 }[depth] || 40;
   const howMany = exactly === 1
     ? `Make exactly 1 card that covers ALL of the material. The front asks about the material as a whole (for example "What are the three storage modes and when do you use each?"). The back condenses every point of the material, none left out, as a compact answer: a few short bullet points ("- ") or one or two sentences, at most ${oneWords} words in total. This overrides the word limit above. The depth decides how much detail each point keeps, not which points are kept.`
@@ -504,8 +506,8 @@ Position in the course: ${path.join(' > ')}
 Concept: ${concept.title}
 
 ${howMany}
-${existing.length ? `Do not repeat these existing cards:\n${existing.slice(0, 40).map((c) => `- ${c}`).join('\n')}\n` : ''}
-JSON format: {"cards":[{"front":"...","back":"..."}]}
+${existing.length ? `Do not repeat these existing cards:\n${existing.slice(0, 40).map((c) => `- ${c}`).join('\n')}\n` : ''}${names.length ? `Concepts of this section (give each card the one it is about, copied exactly; leave it empty if none fits):\n${names.map((c) => `- ${c}`).join('\n')}\n` : ''}
+JSON format: {"cards":[{"front":"...","back":"..."${names.length ? ',"concept":"..."' : ''}}]}
 
 --- Material ---
 ${(text || '(no material given)').slice(0, 40000)}` }];
@@ -514,7 +516,13 @@ ${(text || '(no material given)').slice(0, 40000)}` }];
   const max = exactly || d.range[1];
   const read = (data) => (Array.isArray(data) ? data : data.cards || data.items || [])
     .filter((c) => c && (c.front || c.back))
-    .map((c) => ({ type: 'flashcard', front: String(c.front || '').trim(), back: String(c.back || '').trim() }));
+    .map((c) => {
+      const card = { type: 'flashcard', front: String(c.front || '').trim(), back: String(c.back || '').trim() };
+      // the concept is kept only when it names one of the section's concepts; the card stays at the section either way
+      const hit = names.find((n) => n.toLowerCase() === String(c.concept || '').trim().toLowerCase());
+      if (hit) card.concept = hit;
+      return card;
+    });
   const list = await jsonTask({ system, parts, maxTokens: 2000, read, check: (cards) => checkCards(cards, { maxWords, existing }) });
   return list.slice(0, max);
 }
@@ -670,11 +678,11 @@ ${blocks.join('\n\n')}` }];
     .filter((p) => p.title);
   const check = (list) => {
     const p = [];
-    if (!list.length) p.push({ i: 0, why: 'The outline is empty.' });
+    if (!list.length) p.push({ i: 0, hard: true, issue: 'The outline is empty.' });
     list.forEach((x, i) => {
-      if (x.title.length > 90) p.push({ i, why: `Part "${x.title.slice(0, 40)}..." has a title far too long for a heading.` });
-      if (!x.modules.length) p.push({ i, why: `Part "${x.title}" has no modules inside it.` });
-      if (x.modules.length > 14) p.push({ i, why: `Part "${x.title}" has ${x.modules.length} modules. Merge them into at most 12.` });
+      if (x.title.length > 90) p.push({ i, hard: false, issue: `Part "${x.title.slice(0, 40)}..." has a title far too long for a heading.` });
+      if (!x.modules.length) p.push({ i, hard: false, issue: `Part "${x.title}" has no modules inside it.` });
+      if (x.modules.length > 14) p.push({ i, hard: false, issue: `Part "${x.title}" has ${x.modules.length} modules. Merge them into at most 12.` });
     });
     return p;
   };
