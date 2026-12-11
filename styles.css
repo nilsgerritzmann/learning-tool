@@ -806,25 +806,49 @@ select.quiet { padding-right: 22px; background-position: right 4px center; }
 .segmented button, .pill-toggle button { transition: background-color .15s, color .15s, box-shadow .15s; }
 @media (prefers-reduced-motion: reduce) { #modal, #modal .modal-card, #modal-out, .toast, .fab, .study-card.enter, .answer, .feedback { animation: none !important; transition: none !important; } }
 
-/* New topic dialog */
-
-
-
-
-/* New topic dialog: flat and compact */
-#nt-host { display: flex; flex-direction: column; gap: 14px; }
+/* New topic dialog: one drop zone, one row per file, the kind as a small toggle */
+#nt-host { display: flex; flex-direction: column; gap: 16px; }
 #nt-host .page-head { display: flex; align-items: center; justify-content: space-between; margin: 0; }
 #nt-host .page-head h1 { font-size: 22px; margin: 0; }
-#nt-host #new-top { background: none; border: 0; padding: 0; }
-#nt-host #new-top .hint { display: none; }
-#nt-host .sec-head { font-size: 14px; margin: 6px 0 0; }
-#nt-host .sec-head .sub { display: none; }
-#nt-host .drops { gap: 10px; }
-#nt-host .drop { padding: 12px 14px; gap: 6px; border-radius: 12px; }
-#nt-host .drop h3 { font-size: 14px; margin: 0; }
-#nt-host .drop .sub { font-size: 12.5px; margin: 0; }
-#nt-host .newtop-go { margin-top: 2px; }
-#nt-host > .sub { font-size: 12.5px; margin: 0; }
+#nt-host .page-head .eyebrow { margin: 0 0 2px; }
+#nt-host button.icon { padding: 6px; display: inline-grid; place-items: center; }
+#nt-host button.icon .ico { width: 18px; height: 18px; }
+.nt-form { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px; }
+.nt-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
+.nt-field > span { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
+.nt-field input { font: 15px var(--font); color: var(--text); background: var(--panel); border: 1px solid var(--line2); border-radius: 10px; padding: 10px 12px; min-height: 42px; width: 100%; }
+.nt-field input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.nt-drop { display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; padding: 22px 16px; border: 1.5px dashed var(--line2); border-radius: 14px; cursor: pointer; color: var(--muted); font-size: 13px; transition: border-color .15s, background-color .15s; }
+.nt-drop:hover, .nt-drop.over { border-color: var(--accent); background: var(--accent-soft); color: var(--text2); }
+.nt-drop .ico { width: 24px; height: 24px; color: var(--accent); margin-bottom: 4px; }
+.nt-drop b { color: var(--text); font-size: 14.5px; font-weight: 600; }
+.nt-reading { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; color: var(--muted); }
+.nt-files { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.nt-file { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto auto 30px; gap: 10px; align-items: center; padding: 8px 8px 8px 12px; font-size: 13.5px; background: var(--panel); }
+.nt-file + .nt-file { border-top: 1px solid var(--line); }
+.nt-ficon { color: var(--muted); display: inline-flex; }
+.nt-fsize { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.nt-kind { padding: 2px; border-radius: 9px; }
+.nt-kind button { display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px; min-height: 28px; font-size: 12.5px; border-radius: 7px; }
+.nt-kind .ico { width: 14px; height: 14px; }
+.nt-opts { display: flex; flex-wrap: wrap; gap: 10px 28px; }
+.nt-opt { display: flex; align-items: center; gap: 12px; font-size: 13.5px; }
+.nt-opt .segmented button { padding: 6px 11px; min-height: 30px; font-size: 13px; }
+.nt-note { margin: -4px 0 0; font-size: 12.5px; color: var(--muted); }
+.nt-meta { margin: -6px 0 0; font-size: 13px; color: var(--muted); }
+.nt-meta code { font-size: 12px; padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; }
+.nt-check { display: flex; flex-direction: column; gap: 14px; }
+.nt-check textarea { font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; min-height: 46vh; border: 1px solid var(--line2); border-radius: 12px; padding: 12px 14px; background: var(--panel); color: var(--text); resize: vertical; }
+.nt-go { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.nt-go .btn .ico { margin-right: 0; }
+@media (max-width: 640px) {
+  .nt-form { grid-template-columns: minmax(0, 1fr); }
+  .nt-file { grid-template-columns: 20px minmax(0, 1fr) auto 30px; }
+  .nt-fsize { display: none; }
+  .nt-kind span { display: none; }
+  .nt-kind button { padding: 5px 8px; }
+  .nt-opt { width: 100%; justify-content: space-between; }
+}
 
 /* Plus button stays put while a dialog is open. On wide screens it sits above the scrim and turns into a close button. */
 @media (min-width: 1000px) {

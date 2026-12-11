@@ -144,3 +144,20 @@ export async function readFile(file, onProgress) {
   if (!text.trim()) throw new Error(`${file.name} has no text in it. If it is a scan, add it as screenshots instead.`);
   return { name: file.name, kind: ext, sections, text, words: words(text), images: [] };
 }
+
+const EXAM_NAME = /(klausur|exam|pr[uü]fung|probe|mock|übung|uebung|fragen|questions|katalog|catalog|quiz|test\b|aufgaben|practice)/i;
+const OUTLINE_NAME = /(gliederung|syllabus|outline|inhalt|contents|toc|übersicht|uebersicht|modulbeschreibung|curriculum)/i;
+const EXAM_TEXT = /(\bAufgabe\s*\d|\bPunkte\b|\bpoints\b|\bBearbeitungszeit\b|\bQuestion\s*\d)/gi;
+
+/**
+ * What a file most likely is, from its name and a look at its text: 'exam' (past exam, practice exam, question catalogue),
+ * 'other' (outline, syllabus) or 'material' (slides, script). The person can change it with one tap.
+ */
+export function guessBucket(name, text = '', pages = 0) {
+  const n = String(name || '');
+  if (EXAM_NAME.test(n)) return 'exam';
+  if (OUTLINE_NAME.test(n)) return 'other';
+  const hits = (String(text).slice(0, 20000).match(EXAM_TEXT) || []).length;
+  if (hits >= 3 && (!pages || pages <= 20)) return 'exam';
+  return 'material';
+}

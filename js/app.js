@@ -6,7 +6,7 @@ import * as P from './plan.js';
 import * as AI from './ai.js';
 import * as Q from './queue.js';
 import { VERSION, VERSION_DATE } from './version.js';
-import { readFile, ACCEPT } from './files.js';
+import { readFile, ACCEPT, guessBucket } from './files.js';
 import { correctSet, isMulti, isRight } from './exam.js';
 import { treeText, parseTreeText } from './tree.js';
 import { GRADES, Rating, preview, humanInterval, recall, isNew } from './srs.js';
@@ -374,13 +374,15 @@ function renderWelcome() {
 // New topic
 // =====================================================================
 const BUCKETS = [
-  ['material', 'Material', 'Lecture slides, scripts, tutorials, a textbook chapter. This is what cards are made from.'],
-  ['exam', 'Past exams', 'Old exams, practice tests, sample questions. These set the question style and show what gets asked.'],
-  ['other', 'Other', 'A syllabus, a table of contents, your own summary. If an outline is in here, the learning path follows it.'],
+  ['material', 'Script', 'book'],
+  ['exam', 'Exam', 'exam'],
+  ['other', 'Outline', 'list'],
 ];
+const COURSES = [['hauptvorlesung_theorie', 'Theory'], ['hauptvorlesung_gesetz_standards', 'Law & rules'], ['vorlesungsreihe_praxis', 'Talks']];
+const EXAM_KINDS = [['wissen', 'Recall'], ['mit_rechenteil', 'With maths']];
 // Kept between renders so leaving the page does not throw away what was read.
 let draft = null;
-const newDraft = () => ({ name: '', deadline: '', files: [], outline: null, tree: null, reading: '' });
+const newDraft = () => ({ name: '', deadline: '', files: [], outline: null, tree: null, reading: '', course: 'hauptvorlesung_theorie', examKind: 'wissen' });
 
 /** New topic opens as a dialog with the full flow inside: documents, outline check, template. */
 function openNewTopic() {
@@ -396,31 +398,38 @@ function renderNewTopic() {
   if (draft.outline || draft.tree) return renderOutlineCheck();
   const hasPl = all('topics').some((t) => t.name === 'PL-300 Power BI Data Analyst');
   const n = draft.files.length;
-  const zone = ([key, title, hint]) => {
-    const mine = draft.files.filter((f) => f.bucket === key);
-    return `<div class="drop" data-bucket="${key}">
-      <h3>${title}</h3><p class="sub">${hint}</p>
-      ${mine.length ? `<ul class="droplist">${mine.map((f) => `<li><span class="ellipsis">${esc(f.name)}</span><span class="sub nowrap">${f.kind === 'image' ? 'photo' : `${f.sections.length} sections · ${f.words.toLocaleString()} words`}</span><button class="icon" data-drop-del="${f.uid}" title="Remove">✕</button></li>`).join('')}</ul>` : ''}
-      <label class="btn small">Add files<input type="file" multiple accept="${ACCEPT}" data-add="${key}" hidden></label>
-    </div>`;
-  };
+  const hasExam = draft.files.some((f) => f.bucket === 'exam');
+  const size = (f) => (f.kind === 'image' ? 'photo' : f.kind === 'pdf' || f.kind === 'pptx' ? `${f.sections.length} p.` : `${f.words.toLocaleString()} words`);
+  const row = (f) => `<li class="nt-file">
+      <span class="nt-ficon">${ico(BUCKETS.find((b) => b[0] === f.bucket)?.[2] || 'file')}</span>
+      <span class="nt-fname ellipsis" title="${esc(f.name)}">${esc(f.name)}</span>
+      <span class="nt-fsize">${size(f)}</span>
+      <span class="segmented nt-kind" role="radiogroup" aria-label="Kind of ${esc(f.name)}">${BUCKETS.map(([k, label, ic]) => `<button type="button" role="radio" aria-checked="${f.bucket === k}" class="${f.bucket === k ? 'on' : ''}" data-kind="${k}" data-uid="${f.uid}" title="${label}">${ico(ic)}<span>${label}</span></button>`).join('')}</span>
+      <button type="button" class="icon nt-del" data-drop-del="${f.uid}" title="Remove" aria-label="Remove ${esc(f.name)}">${ico('x')}</button>
+    </li>`;
+  const seg = (key, list) => `<span class="segmented" role="radiogroup">${list.map(([v, l]) => `<button type="button" role="radio" aria-checked="${draft[key] === v}" class="${draft[key] === v ? 'on' : ''}" data-set="${key}" data-val="${v}">${l}</button>`).join('')}</span>`;
   paint(`
-    <header class="page-head"><h1>New topic</h1>${$('#nt-host') ? '<button class="icon" id="nt-close" title="Close">✕</button>' : ''}</header>
-    <form class="panel form" id="new-top">
-      <div class="grid2">
-        <label>Name <input name="name" required placeholder="e.g. Managerial Accounting" value="${esc(draft.name)}" autofocus></label>
-        <label>Exam date <span class="hint">Optional. Drives the daily plan.</span><input type="date" name="deadline" value="${esc(draft.deadline)}"></label>
-      </div>
+    <header class="page-head"><h1>New topic</h1>${$('#nt-host') ? `<button class="icon" id="nt-close" title="Close" aria-label="Close">${ico('x')}</button>` : ''}</header>
+    <form class="nt-form" id="new-top">
+      <label class="nt-field"><span>${ico('tag')}Name</span><input name="name" required placeholder="Managerial Accounting" value="${esc(draft.name)}" autocomplete="off" autofocus></label>
+      <label class="nt-field"><span>${ico('calendar')}Exam</span><input type="date" name="deadline" value="${esc(draft.deadline)}"></label>
     </form>
-    <h2 class="h2 sec-head">Your documents <span class="sub">Read on this device. Nothing is sent anywhere until you build the path.</span></h2>
-    <div class="drops">${BUCKETS.map(zone).join('')}</div>
-    ${draft.reading ? `<p class="sub reading"><span class="spin"></span>${esc(draft.reading)}</p>` : ''}
-    <div class="row gap wrap newtop-go">
-      <button class="btn primary" id="build" ${n ? '' : 'disabled'}>Build the learning path</button>
-      <button class="btn" id="empty">Start empty</button>
-      ${hasPl ? '' : '<button class="btn" id="use-pl">PL-300 template</button>'}
+    <label class="nt-drop" id="nt-drop">
+      <input type="file" multiple accept="${ACCEPT}" id="nt-files" hidden>
+      ${ico('upload')}<b>Add slides, past exams or an outline</b><span>Drop files here or click. They are read on this device.</span>
+    </label>
+    ${draft.reading ? `<p class="nt-reading"><span class="spin"></span>${esc(draft.reading)}</p>` : ''}
+    ${n ? `<ul class="nt-files">${draft.files.map(row).join('')}</ul>
+    <div class="nt-opts">
+      <div class="nt-opt" title="Theory: concepts and models. Law & rules: paragraphs and thresholds count. Talks: a series of guest lectures, only the core is kept."><span class="set-lbl">${ico('cap')}<b>Course</b></span>${seg('course', COURSES)}</div>
+      <div class="nt-opt" title="With maths: cards cover formulas and how to read them; you practise the calculations with past exams."><span class="set-lbl">${ico('exam')}<b>Exam</b></span>${seg('examKind', EXAM_KINDS)}</div>
     </div>
-    <p class="sub">${n ? 'One cheap AI call reads the structure of these documents, not every word. You check the result before anything is created.' : 'No documents? Start empty and add material module by module as you go.'}</p>`);
+    ${hasExam ? '' : '<p class="nt-note">Tip: add a past exam or a question catalogue. Cards then follow what gets asked.</p>'}` : ''}
+    <div class="nt-go">
+      <button class="btn primary" id="build" ${n ? '' : 'disabled'}>${ico('arrow')}Continue</button>
+      <button class="btn ghost" id="empty">Start empty</button>
+      ${hasPl ? '' : '<button class="btn ghost" id="use-pl">PL-300 template</button>'}
+    </div>`);
   $('#nt-close') && ($('#nt-close').onclick = closeModal);
 
   const form = () => Object.fromEntries(new FormData($('#new-top')));
@@ -428,30 +437,35 @@ function renderNewTopic() {
   $('#new-top').oninput = keep;
   $('#new-top').onsubmit = (e) => { e.preventDefault(); $('#build').click(); };
 
-  const take = async (bucket, list) => {
+  const take = async (list) => {
+    keep();
     for (const file of list) {
       draft.reading = `Reading ${file.name}…`; redraw();
       try {
-        const src = await readFile(file, (i, total) => { draft.reading = `Reading ${file.name} · page ${i} of ${total}`; const el = $('.reading'); if (el) el.textContent = draft.reading; });
+        const src = await readFile(file, (i, total) => { draft.reading = `Reading ${file.name} · page ${i} of ${total}`; const el = $('.nt-reading'); if (el) el.lastChild.textContent = draft.reading; });
+        const bucket = guessBucket(file.name, src.text, src.sections.length);
         draft.files.push({ ...src, bucket, uid: Math.random().toString(36).slice(2, 9) });
+        if (!draft.name && bucket === 'material') draft.name = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim().slice(0, 60);
       } catch (err) { toast(err.message, { type: 'bad', ms: 6000 }); }
     }
     draft.reading = ''; redraw();
   };
-  $$('[data-add]').forEach((i) => (i.onchange = () => { const files = [...i.files]; i.value = ''; take(i.dataset.add, files); }));
-  $$('[data-drop-del]').forEach((b) => (b.onclick = () => { draft.files = draft.files.filter((f) => f.uid !== b.dataset.dropDel); redraw(); }));
-  $$('.drop').forEach((d) => {
-    d.ondragover = (e) => { e.preventDefault(); d.classList.add('over'); };
-    d.ondragleave = () => d.classList.remove('over');
-    d.ondrop = (e) => { e.preventDefault(); d.classList.remove('over'); take(d.dataset.bucket, [...e.dataTransfer.files]); };
-  });
+  $('#nt-files').onchange = (e) => { const files = [...e.target.files]; e.target.value = ''; take(files); };
+  const drop = $('#nt-drop');
+  drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
+  drop.ondragleave = () => drop.classList.remove('over');
+  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); take([...e.dataTransfer.files]); };
+  $$('[data-drop-del]').forEach((b) => (b.onclick = () => { keep(); draft.files = draft.files.filter((f) => f.uid !== b.dataset.dropDel); redraw(); }));
+  $$('[data-kind]').forEach((b) => (b.onclick = () => { keep(); const f = draft.files.find((x) => x.uid === b.dataset.uid); if (f) f.bucket = b.dataset.kind; redraw(); }));
+  $$('[data-set]').forEach((b) => (b.onclick = () => { keep(); draft[b.dataset.set] = b.dataset.val; redraw(); }));
 
-  $('#empty').onclick = async () => { keep(); const t = await M.createTopicFromOutline({ ...draft, outline: '' }); const d = draft; draft = null; await saveSources(t.id, d.files); go(`#topic-${t.id}`); };
+  $('#empty').onclick = async () => { keep(); if (!draft.name.trim()) return toast('Give the topic a name first.'); const t = await M.createTopicFromOutline({ ...draft, outline: '', extra: topicExtra(draft) }); const d = draft; draft = null; await saveSources(t.id, d.files); go(`#topic-${t.id}`); };
   $('#use-pl') && ($('#use-pl').onclick = async () => { const t = await M.createPl300Topic(''); draft = null; toast('PL-300 topic created. Set the exam date in the topic settings.'); go(`#topic-${t.id}`); });
   $('#build').onclick = async (e) => {
     keep();
-    if (!draft.name.trim()) return toast('Give the topic a name first.');
+    if (!draft.name.trim()) { $('input[name=name]')?.focus(); return toast('Give the topic a name first.'); }
     if (!AI.aiReady()) return toast('Set up an AI key in the settings first, or start empty.', { type: 'bad' });
+    if (!draft.files.some((f) => f.bucket !== 'exam')) return toast('Add the slides or an outline too. Exams alone show what is asked, not what to learn.', { type: 'bad', ms: 6000 });
     busy(e.target, true, 'Reading the structure…');
     try {
       const script = scriptOf(draft);
@@ -461,6 +475,9 @@ function renderNewTopic() {
     } catch (err) { toast(err.message, { type: 'bad', ms: 7000 }); busy(e.target, false); }
   };
 }
+
+/** What a new topic remembers about its course and exam, for writing the cards. */
+const topicExtra = (d) => ({ course: d.course || 'hauptvorlesung_theorie', examKind: d.examKind || 'wissen' });
 
 /**
  * One lecture script and no outline document: the path is built as a knowledge tree (chapters, sections with pages, concepts).
@@ -480,11 +497,11 @@ function renderOutlineCheck() {
   const mods = draft.outline.reduce((a, p) => a + p.modules.length, 0);
   const withText = draft.files.filter((f) => f.kind !== 'image');
   paint(`
-    <header class="page-head"><div><p class="eyebrow">${esc(draft.name)}</p><h1>Check the learning path</h1>
-      <p class="sub">${parts} parts and ${mods} modules, read from ${withText.length} document${withText.length === 1 ? '' : 's'}. Fix anything that is wrong. One line per entry, indent a line to put it inside the one above.</p></div></header>
-    <div class="panel form">
+    <header class="page-head"><div><p class="eyebrow">${esc(draft.name)}</p><h1>Check the learning path</h1></div>${$('#nt-host') ? `<button class="icon" id="nt-close" title="Close" aria-label="Close">${ico('x')}</button>` : ''}</header>
+    <p class="nt-meta">${parts} parts · ${mods} modules · from ${withText.length} document${withText.length === 1 ? '' : 's'}. Edit freely: one line per entry, indent to nest.</p>
+    <div class="nt-check">
       <textarea id="ol" rows="22" spellcheck="false">${esc(text)}</textarea>
-      <div class="row gap wrap"><button class="btn primary" id="make">Create topic</button><button class="btn" id="again">Build it again</button><button class="btn" id="back">Back to the documents</button></div>
+      <div class="nt-go"><button class="btn primary" id="make">${ico('check')}Create topic</button><button class="btn ghost" id="again">${ico('refresh')}Rebuild</button><button class="btn ghost" id="back">${ico('back')}Back</button></div>
     </div>`);
   $('#nt-close') && ($('#nt-close').onclick = closeModal);
   $('#back').onclick = () => { draft.outline = null; draft.tree = null; redraw(); };
@@ -492,7 +509,7 @@ function renderOutlineCheck() {
   $('#make').onclick = async (e) => {
     busy(e.target, true, 'Creating…');
     const d = draft;
-    const t = await M.createTopicFromOutline({ name: d.name, goal: '', deadline: d.deadline, outline: $('#ol').value });
+    const t = await M.createTopicFromOutline({ name: d.name, goal: '', deadline: d.deadline, outline: $('#ol').value, extra: topicExtra(d) });
     await saveSources(t.id, d.files);
     draft = null;
     const started = AI.aiReady() && d.files.some((f) => f.bucket !== 'exam' && f.sections?.length) ? await Q.planQueue(t) : 0;
@@ -507,11 +524,11 @@ function renderTreeCheck() {
   const secs = tree.reduce((a, c) => a + c.sections.length, 0);
   const cons = tree.reduce((a, c) => a + c.sections.reduce((b, s) => b + s.concepts.length, 0), 0);
   paint(`
-    <header class="page-head"><div><p class="eyebrow">${esc(draft.name)}</p><h1>Check the knowledge tree</h1>
-      <p class="sub">${tree.length} chapters, ${secs} sections and ${cons} concepts, read from ${esc(scriptOf(draft)?.name || 'the script')}. Fix anything that is wrong. "#" is a chapter, "##" a section with its pages, "-" a concept. Cards are made per section.</p></div></header>
-    <div class="panel form">
+    <header class="page-head"><div><p class="eyebrow">${esc(draft.name)}</p><h1>Check the knowledge tree</h1></div>${$('#nt-host') ? `<button class="icon" id="nt-close" title="Close" aria-label="Close">${ico('x')}</button>` : ''}</header>
+    <p class="nt-meta">${tree.length} chapters, ${secs} sections and ${cons} concepts. Edit freely: <code>#</code> chapter, <code>##</code> section with pages, <code>-</code> concept.</p>
+    <div class="nt-check">
       <textarea id="ol" rows="22" spellcheck="false">${esc(treeText(tree))}</textarea>
-      <div class="row gap wrap"><button class="btn primary" id="make">Create topic</button><button class="btn" id="again">Build it again</button><button class="btn" id="back">Back to the documents</button></div>
+      <div class="nt-go"><button class="btn primary" id="make">${ico('check')}Create topic</button><button class="btn ghost" id="again">${ico('refresh')}Rebuild</button><button class="btn ghost" id="back">${ico('back')}Back</button></div>
     </div>`);
   $('#nt-close') && ($('#nt-close').onclick = closeModal);
   $('#back').onclick = () => { draft.tree = null; redraw(); };
@@ -521,7 +538,7 @@ function renderTreeCheck() {
     if (!edited.length) return toast('The tree is empty. Keep at least one "##" section.', { type: 'bad' });
     busy(e.target, true, 'Creating…');
     const d = draft;
-    const t = await M.createTopicFromTree({ name: d.name, deadline: d.deadline, tree: edited });
+    const t = await M.createTopicFromTree({ name: d.name, deadline: d.deadline, tree: edited, extra: topicExtra(d) });
     await saveSources(t.id, d.files);
     draft = null;
     const started = AI.aiReady() ? await Q.planQueue(t) : 0;
@@ -1642,6 +1659,9 @@ const IC = {
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/>', moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/>', auto: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none"/>',
   palette: '<path d="M12 3a9 9 0 1 0 0 18c1.4 0 2-1 1.6-2-.4-1 .2-2 1.4-2H17a4 4 0 0 0 4-4c0-5-4-10-9-10z"/>',
   up: '<path d="M12 19V5M6 11l6-6 6 6"/>', down: '<path d="M12 5v14M6 13l6 6 6-6"/>', more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+  x: '<path d="M6 6l12 12M18 6L6 18"/>', tag: '<path d="M4 4h7l9 9-7 7-9-9z"/><circle cx="8.5" cy="8.5" r="1.2"/>', calendar: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>',
+  book: '<path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M4 19V5M8 7h7"/>', exam: '<path d="M7 3h10l2 2v16H5V5z"/><path d="M9 9l1.5 1.5L13 8M9 15h6"/>', list: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
+  file: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/>', cap: '<path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c3 2 9 2 12 0v-5"/>', arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>', refresh: '<path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/>', back: '<path d="M19 12H5M11 6l-6 6 6 6"/>', check: '<path d="M5 12l5 5 9-10"/>',
   download: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>', upload: '<path d="M12 20V9M7 13l5-5 5 5M5 4h14"/>', trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
 };
 const ico = (n) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[n]}</svg>`;

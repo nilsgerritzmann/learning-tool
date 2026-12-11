@@ -326,7 +326,7 @@ def main():
             check(ev("async () => (await import('./js/store.js')).settings().dailyMaxMinutes") == 5, 'a daily time that is too small is raised to the minimum')
             page.click('[data-learn=intensive]'); time.sleep(0.5)
             lr = ev("""async () => { const s = (await import('./js/store.js')).settings(); return [s.targetRetention, s.masteryThreshold]; }""")
-            check(lr == [0.95, 0.95] and 'last weeks' in (page.get_attribute('#learn-body b[title]', 'title') or ''), f'a memory goal sets both numbers ({lr})')
+            check(lr == [0.95, 0.95] and 'last weeks' in (page.get_attribute('#learn-body .set-lbl[title]', 'title') or ''), f'a memory goal sets both numbers ({lr})')
             page.click('#learn-body summary')
             page.fill('input[data-k=targetRetention]', '0.88'); page.press('input[data-k=targetRetention]', 'Tab'); time.sleep(0.7)
             check(page.is_visible('#learn-body button:has-text("Custom")'), 'own numbers show as Custom')

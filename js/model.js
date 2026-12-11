@@ -7,8 +7,8 @@ import { childrenOf } from './plan.js';
 const now = () => new Date().toISOString();
 
 // ---------- topics ----------
-export async function createTopic({ name, goal = '', deadline = '' }) {
-  const t = { id: uid(), name, goal, deadline, createdAt: now() };
+export async function createTopic({ name, goal = '', deadline = '', extra = {} }) {
+  const t = { id: uid(), name, goal, deadline, createdAt: now(), ...extra };
   await put('topics', t);
   return t;
 }
@@ -120,8 +120,8 @@ export function parseOutline(text) {
   });
 }
 
-export async function createTopicFromOutline({ name, goal, deadline, outline }) {
-  const t = await createTopic({ name, goal, deadline });
+export async function createTopicFromOutline({ name, goal, deadline, outline, extra = {} }) {
+  const t = await createTopic({ name, goal, deadline, extra });
   const items = parseOutline(outline || '');
   const stack = []; // stack[level] = node
   const counters = new Map();
@@ -146,8 +146,8 @@ export async function createTopicFromOutline({ name, goal, deadline, outline }) 
  * Each section keeps its page range ("pages") and its concepts as a field, like the units of PL-300 modules.
  * tree: [{ title, sections: [{ title, from, to, concepts: [{ title, page }] }] }]
  */
-export async function createTopicFromTree({ name, goal = '', deadline = '', tree }) {
-  const t = await createTopic({ name, goal, deadline });
+export async function createTopicFromTree({ name, goal = '', deadline = '', tree, extra = {} }) {
+  const t = await createTopic({ name, goal, deadline, extra });
   const rows = [];
   (tree || []).forEach((ch, i) => {
     const chapter = conceptRecord(t.id, null, ch.title, i);
