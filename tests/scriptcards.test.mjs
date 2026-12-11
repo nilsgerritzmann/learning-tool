@@ -70,7 +70,7 @@ test('chapter cards: every kept slide and every question needs a card', () => {
     { card_key: 'K1-01', chapter_label: 'X', question: 'Was ist A?', back: '→ A', source_slides: [10, 11], question_ids: ['E1-a'], derived: false },
     { card_key: 'K1-02', chapter_label: 'X', question: 'Was ist A?', back: '- B (abgeleitet)', source_slides: [12], question_ids: [], derived: false },
   ];
-  const r = S.checkChapterCards(cards, { keep: [10, 11, 12, 13, 14], qids: ['E1-a', 'E1-b'], from: 10, to: 20, notCovered: [{ slide: 14, reason: 'nur Bild' }] });
+  const r = S.checkChapterCards(cards, { keep: [10, 11, 12, 13, 14], qids: ['E1-a', 'E1-b'], from: 10, to: 20, notCovered: [{ slide: 14, reason: 'Unternehmensbeispiel' }] });
   assert.deepEqual(r.missingSlides, [13]);
   assert.deepEqual(r.missingQids, ['E1-b']);
   assert.ok(r.problems.some((x) => x.includes('same question')));
@@ -176,5 +176,10 @@ test('a marked slide left out only for not being asked counts as missing', () =>
 test('cards that talk about the slides are flagged, and "no exam relevance" counts as missing', () => {
   const r = S.checkChapterCards([{ card_key: 'a', question: 'q', back: '- Schadenzahlungen werden in den bereitgestellten Folien nicht in dieser Form definiert.', source_slides: [1] }], { keep: [1, 2], from: 1, to: 2, notCovered: [{ slide: 2, reason: 'Lagebericht Regelungen und Gliederung ohne eigenständige Prüfungsrelevanz' }] });
   assert.ok(r.problems.some((p) => p.includes('talks about the slides')));
+  assert.deepEqual(r.missingSlides, [2]);
+});
+
+test('"already on another card" is no reason to leave a marked slide out', () => {
+  const r = S.checkChapterCards([{ card_key: 'a', question: 'q', back: 'b', source_slides: [1] }], { keep: [1, 2, 3], from: 1, to: 3, notCovered: [{ slide: 2, reason: 'in Karte a abgedeckt' }, { slide: 3, reason: 'Historie des Projekts' }] });
   assert.deepEqual(r.missingSlides, [2]);
 });

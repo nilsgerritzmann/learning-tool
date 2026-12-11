@@ -239,7 +239,7 @@ const NOT_ASKED = /abgefragt|fragenkatalog|klausur|prüfung|pruefung|lernfrage|e
 // a reason that also names a skip category of the rulebook stands on its own
 // these say outright that the exam is the only reason
 const NOT_ASKED_ONLY = /ohne (eigen[^ ]* )?(prüfungsfrage|pruefungsfrage)|prüfungsrelevan|pruefungsrelevan|prüfungsbezug|pruefungsbezug|nicht abgefragt|im fragenkatalog nicht|nicht im fragenkatalog|not asked/i;
-const SKIP_KIND = /beispiel|gliederung|agenda|statistik|chart|rechen|literatur|organisator|zitat|wiederhol|recap|titel|example|outline/i;
+const SKIP_KIND = /beispiel|gliederung|agenda|statistik|chart|rechen|literatur|organisator|orga\b|zitat|wiederhol|recap|titel|example|outline|duplikat|doppelt|übersicht|video|umfrage|danke|quelle|screenshot|fallstudie|histor|zeitleiste|überleitung|zwischenfolie/i;
 
 /**
  * Check the cards of one chapter. keep: slide numbers that need a card. qids: questions of this chapter.
@@ -272,12 +272,18 @@ export function checkChapterCards(cards, { keep = [], qids = [], from = 1, to = 
     if (f && fronts.has(f)) problems.push(`Cards ${fronts.get(f)} and ${name} ask the same question.`);
     fronts.set(f, name);
   });
-  // "not asked in the exam" is no reason to drop a slide that was marked for a card (Nils' decks have cards for
-  // key figures and definitions without an exam question); such slides count as missing
+  // A slide marked for a card may only be left out for a reason the rulebook names (example, outline, statistics,
+  // calculation …). "Not asked in the exam" or "already on card X" are no reasons: the slide then counts as missing,
+  // and if its content is on another card, that card has to name it in source_slides.
   const keepSet = new Set(keep);
-  const examOnly = notCovered.filter((x) => keepSet.has(x.slide) && (NOT_ASKED_ONLY.test(x.reason || '') || (NOT_ASKED.test(x.reason || '') && !SKIP_KIND.test(x.reason || ''))));
-  for (const x of examOnly) problems.push(`Slide ${x.slide} was left out because it is not asked in the exam material. That is no reason here: the slide was marked for a card. Put it on a card.`);
-  const left = new Set(notCovered.filter((x) => !examOnly.includes(x)).map((x) => x.slide));
+  const badReason = (r) => NOT_ASKED_ONLY.test(r) || !SKIP_KIND.test(r);
+  const refused = notCovered.filter((x) => keepSet.has(x.slide) && badReason(String(x.reason || '')));
+  for (const x of refused) {
+    problems.push(NOT_ASKED.test(x.reason || '')
+      ? `Slide ${x.slide} was left out because it is not asked in the exam material. That is no reason here: the slide was marked for a card. Put it on a card.`
+      : `Slide ${x.slide} was left out as "${String(x.reason || '').slice(0, 80)}". That is no skip reason of the rulebook. Put its content on a card and name the slide in that card's source_slides.`);
+  }
+  const left = new Set(notCovered.filter((x) => !refused.includes(x)).map((x) => x.slide));
   const missingSlides = keep.filter((s) => !covered.has(s) && !left.has(s));
   const missingQids = qids.filter((q) => !answered.has(q));
   if (missingSlides.length) problems.push(`These slides are in no card's source_slides and not in not_covered: ${missingSlides.join(', ')}.`);
