@@ -233,8 +233,12 @@ export function keepSlides(list, questions = [], from = -Infinity, to = Infinity
 
 const lines = (s) => String(s || '').split('\n').map((l) => l.trim()).filter(Boolean);
 
+// remarks about the material on a card back ("in den Folien nicht definiert")
+const META = /(bereitgestellten|vorliegenden|diesen) (folien|material|unterlagen)|in den folien (nicht|kein)|im (skript|material) (nicht|kein)|nicht in dieser form|wird nicht (näher )?(erläutert|definiert)/i;
 const NOT_ASKED = /abgefragt|fragenkatalog|klausur|prüfung|pruefung|lernfrage|exam|not asked/i;
 // a reason that also names a skip category of the rulebook stands on its own
+// these say outright that the exam is the only reason
+const NOT_ASKED_ONLY = /ohne (eigen[^ ]* )?(prüfungsfrage|pruefungsfrage)|prüfungsrelevan|pruefungsrelevan|prüfungsbezug|pruefungsbezug|nicht abgefragt|im fragenkatalog nicht|nicht im fragenkatalog|not asked/i;
 const SKIP_KIND = /beispiel|gliederung|agenda|statistik|chart|rechen|literatur|organisator|zitat|wiederhol|recap|titel|example|outline/i;
 
 /**
@@ -261,6 +265,7 @@ export function checkChapterCards(cards, { keep = [], qids = [], from = 1, to = 
     }
     if (c.image_slide && (c.image_slide < from || c.image_slide > to)) problems.push(`Card ${name} uses image_slide ${c.image_slide}, outside this chapter.`);
     if (lines(c.back).length > 22) problems.push(`Card ${name} has ${lines(c.back).length} lines on the back. Split it or shorten it to the core.`);
+    if (META.test(c.back || '')) problems.push(`Card ${name} talks about the slides or the material instead of teaching. Write only the content on the back.`);
     if (/\(abgeleitet\)/.test(c.back || '') && !c.derived) problems.push(`Card ${name} has a line marked "(abgeleitet)" but derived is false.`);
     for (const q of c.question_ids || []) answered.add(q);
     const f = String(c.question || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -270,7 +275,7 @@ export function checkChapterCards(cards, { keep = [], qids = [], from = 1, to = 
   // "not asked in the exam" is no reason to drop a slide that was marked for a card (Nils' decks have cards for
   // key figures and definitions without an exam question); such slides count as missing
   const keepSet = new Set(keep);
-  const examOnly = notCovered.filter((x) => keepSet.has(x.slide) && NOT_ASKED.test(x.reason || '') && !SKIP_KIND.test(x.reason || ''));
+  const examOnly = notCovered.filter((x) => keepSet.has(x.slide) && (NOT_ASKED_ONLY.test(x.reason || '') || (NOT_ASKED.test(x.reason || '') && !SKIP_KIND.test(x.reason || ''))));
   for (const x of examOnly) problems.push(`Slide ${x.slide} was left out because it is not asked in the exam material. That is no reason here: the slide was marked for a card. Put it on a card.`);
   const left = new Set(notCovered.filter((x) => !examOnly.includes(x)).map((x) => x.slide));
   const missingSlides = keep.filter((s) => !covered.has(s) && !left.has(s));

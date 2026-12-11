@@ -41,7 +41,7 @@ Klausurtyp beim Anlegen des Fachs abfragen
 - Recap-Folien, die Stoff aus früheren Kapiteln wiederholen
 - Unternehmensbeispiele, Screenshots und Auszüge aus Geschäftsberichten (z. B. "Example: Orsted", "Source: Bayer Annual Report")
 - Fallstudien als Ganzes (z. B. Nespresso, Tesla)
-- Durchgerechnete Zahlenbeispiele, Übungsaufgaben, Rechenschritte. Keine Rechenkarten
+- Durchgerechnete Zahlenbeispiele, Übungsaufgaben, Rechenschritte. Keine Rechenkarten. Eine Folie, die einen Begriff oder eine Kennzahl mit Formel definiert, ist kein Rechenbeispiel (z. B. Abwicklungsergebnis)
 - Statistiken, Marktzahlen, Umsatzcharts, Umfrageergebnisse
 - Videos, Live-Umfragen, Diskussionsfragen an das Publikum
 - Zitate, Einstiegsanekdoten, Literaturverzeichnis, Danke-Folie

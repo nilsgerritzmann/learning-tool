@@ -172,3 +172,9 @@ test('a marked slide left out only for not being asked counts as missing', () =>
   assert.deepEqual(r.missingSlides, [2]);
   assert.ok(r.problems.some((p) => p.startsWith('Slide 2')));
 });
+
+test('cards that talk about the slides are flagged, and "no exam relevance" counts as missing', () => {
+  const r = S.checkChapterCards([{ card_key: 'a', question: 'q', back: '- Schadenzahlungen werden in den bereitgestellten Folien nicht in dieser Form definiert.', source_slides: [1] }], { keep: [1, 2], from: 1, to: 2, notCovered: [{ slide: 2, reason: 'Lagebericht Regelungen und Gliederung ohne eigenständige Prüfungsrelevanz' }] });
+  assert.ok(r.problems.some((p) => p.includes('talks about the slides')));
+  assert.deepEqual(r.missingSlides, [2]);
+});
