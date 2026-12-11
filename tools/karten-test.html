@@ -85,10 +85,12 @@ import * as store from '../js/store.js';
 import * as AI from '../js/ai.js';
 import * as PL from '../js/pipeline.js';
 import * as S from '../js/scriptcards.js';
+import { putFile, getFile } from '../js/localfiles.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const KEY = 'lt-pipeline-job';
+const FILES_KEY = 'lt-pipeline-files'; // the script PDFs of the last run, kept in the browser so Weiter works after a reload
 let job = null, library = null, running = false, autoTimer = null;
 
 await initPlatform();
@@ -104,11 +106,36 @@ function parseRange(t) {
   return String(t || '').split(',').map((x) => x.trim()).filter(Boolean).map((x) => { const [a, b] = x.split(/[-–]/).map((v) => parseInt(v, 10)); return { a, b: b || a }; }).filter((r) => r.a > 0 && r.b >= r.a);
 }
 
+// The script PDFs of the last run back from the browser, so a reloaded page can go on with slide pictures.
+async function restoreLibrary() {
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem(FILES_KEY) || '[]'); } catch { /* none */ }
+  if (!list.length) return null;
+  const lib = new PL.Library();
+  for (const f of list) {
+    const blob = await getFile(f.id);
+    if (!blob) return null;
+    await lib.addScript(new File([blob], f.name, { type: 'application/pdf' }), f.kind, (p, t) => setStatus(`Lese ${f.name}: Seite ${p} von ${t}`));
+  }
+  return lib;
+}
+
+async function keepFiles(skripte) {
+  const list = [];
+  for (let i = 0; i < skripte.length; i++) {
+    const [f, kind] = skripte[i];
+    const id = `karten-test-${i}`;
+    if (await putFile(id, f)) list.push({ id, name: f.name, kind });
+  }
+  try { localStorage.setItem(FILES_KEY, JSON.stringify(list)); } catch { /* pictures are a bonus */ }
+}
+
 async function readAll() {
   library = new PL.Library();
   const files = (id) => [...$(id).files];
   const skripte = [...files('#f-skript').map((f) => [f, 'skript']), ...files('#f-gast').map((f) => [f, 'gastvortrag'])];
   if (!skripte.length) throw new Error('Mindestens ein Skript auswählen.');
+  await keepFiles(skripte);
   for (const [f, kind] of skripte) await library.addScript(f, kind, (p, t) => setStatus(`Lese ${f.name}: Seite ${p} von ${t}`));
   const exams = [];
   for (const [id, type] of [['#f-alt', 'altklausur'], ['#f-uebung', 'uebungsklausur'], ['#f-katalog', 'fragenkatalog']]) {
@@ -138,7 +165,11 @@ async function go(fresh) {
   if (!AI.aiReady()) { setStatus('Keine KI eingerichtet.', true); return; }
   running = true; $('#start').disabled = true; $('#resume').disabled = true;
   try {
-    if (fresh || !library) {
+    if (!fresh && !library && !$('#f-skript').files.length) {
+      library = await restoreLibrary();
+      if (!library) addLog('Skript-PDF nicht mehr im Browser. Weiter ohne Folienbilder.');
+    }
+    if (fresh || (!library && $('#f-skript').files.length)) {
       const exams = await readAll();
       if (fresh) {
         job = PL.newJob({ slides: library.slides, exams, meta: { kurstyp: $('#kurstyp').value, klausurtyp: $('#klausurtyp').value } });
