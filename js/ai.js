@@ -4,6 +4,7 @@ import { settings } from './store.js';
 import { platform, toBlob, blobToDataUrl } from './platform.js';
 import { profileBlock, normalizeQuestions, cleanProfile } from './exam.js';
 import { checkCards, checkQuestions, keepGood, problemList } from './quality.js';
+import { pageIndex, readTree, checkTree } from './tree.js';
 
 /** kind: 'limit' | 'busy' | 'auth' | 'other'. The chain uses it to decide how long to leave an AI alone. */
 export class AIError extends Error {
@@ -678,6 +679,54 @@ ${blocks.join('\n\n')}` }];
     return p;
   };
   return jsonTask({ system, parts, maxTokens: 3000, read, check });
+}
+
+/**
+ * Build a knowledge tree from one script (lecture slides or notes): chapters, sections with page ranges, concepts with a page.
+ * source: what files.readFile returns for a PDF, PowerPoint or Word file (sections = one per page or slide).
+ * Only a compact page index is sent, so a script of 300 slides fits one call on the free limits.
+ * Returns [{ title, sections:[{ title, from, to, concepts:[{ title, page }] }] }]; tree.treeText() turns it into text.
+ */
+export async function buildTree({ name, source, goal = '' }) {
+  const pages = source?.sections || [];
+  if (!pages.length) throw new AIError('This file has no pages with text in it.');
+  const { outline, index } = pageIndex(pages);
+  const outlineBlock = outline.length
+    ? `--- The script's own outline (follow it for chapters and sections) ---\n${outline.map((o) => `[p. ${o.page}]\n${o.text}`).join('\n\n').slice(0, 6000)}\n\n`
+    : '';
+
+  const system = `You turn a university lecture script into a knowledge tree for a spaced-repetition app. The learner later gets flashcards and exam questions per concept, so the tree decides what gets learned.
+
+Structure, three levels:
+1. Chapters: the main parts of the course, in the order of the script. If the script has its own outline or table of contents, use exactly its chapters and their wording.
+2. Sections: 1 to 8 per chapter, again following the script's outline where there is one. Each section has the page range it covers ("from", "to").
+3. Concepts: 2 to 8 per section. A concept is one thing an exam can ask about: a definition, a principle, a model, a standard or rule, a method, a distinction, a process step. Give each the page where it is first explained.
+
+What makes a good concept:
+- Named in 1 to 5 words, in the wording and the language of the script (keep English terms English, German terms German). No numbering, no "Introduction to", no "Overview".
+- Specific enough to learn: "Double materiality", "Scope 3 emissions", "Neubewertungsmodell", not "Key concepts" or "Further aspects".
+- Several slides on the same idea are one concept. One slide can hold two concepts if it explains two separate ideas.
+- Not a concept: company examples and case studies (e.g. "Example: RWE"), exercises, research evidence or survey results on their own, repeated outline slides. Fold what an example illustrates into the concept it belongs to.
+- No concept appears twice in the tree.
+
+Coverage:
+- Cover the whole script from the first page of content to the last. Every content page belongs to exactly one section; ranges ascend and do not overlap.
+- Leave out organisational pages: title page, course design, exam information, literature, links, abbreviations, pages about the chair.
+
+Answer with JSON only, no commentary.`;
+
+  const parts = [{ type: 'text', text: `Course: ${name}${goal ? `\nGoal: ${goal}` : ''}
+The script has ${pages.length} pages.
+
+JSON format:
+{"tree":[{"title":"Chapter","sections":[{"title":"Section","from":15,"to":23,"concepts":[{"title":"Concept","page":16}]}]}]}
+
+${outlineBlock}--- Page index: page range, running header, then the headline of each page in that range ---
+${index}` }];
+
+  const read = (data) => readTree(data);
+  const check = (tree) => checkTree(tree, pages.length);
+  return jsonTask({ system, parts, maxTokens: 6000, read, check });
 }
 
 /** The outline as the indented text the topic editor and createTopicFromOutline understand. */
