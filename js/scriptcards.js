@@ -163,8 +163,11 @@ export function fitAssignments(list, chapters, { partial = false } = {}) {
   return list.map((a) => {
     const slides = a.slides || [];
     if (!slides.length) return a;
-    const hit = ranged.filter((c) => slides.some((n) => n >= c.first_slide && n <= c.last_slide)).map((c) => c.chapter_id);
-    if (hit.length) return { ...a, chapter_ids: hit };
+    // one chapter per question: the one that holds most of its slides (the first on a tie), so two chapters
+    // do not write the same card
+    const count = (c) => slides.filter((n) => n >= c.first_slide && n <= c.last_slide).length;
+    const best = ranged.reduce((b, c) => (count(c) > (b ? count(b) : 0) ? c : b), null);
+    if (best) return { ...a, chapter_ids: [best.chapter_id] };
     if (partial) return { ...a, chapter_ids: [], in_script: false, note: 'außerhalb der bearbeiteten Folien' };
     return a;
   });
@@ -339,14 +342,16 @@ export function similarity(a, b) {
   return both / Math.min(x.size, y.size);
 }
 
-/** Pairs of live cards that may say the same, most similar first. */
+/** Pairs of live cards that may say the same, most similar first. Two cards that answer the same exam question
+ * are always a pair, however different their words. */
 export function duplicatePairs(cards, threshold = 0.6) {
   const live = cards.filter((c) => !c.struck);
   const out = [];
   for (let i = 0; i < live.length; i++) {
     for (let j = i + 1; j < live.length; j++) {
       const s = similarity(live[i], live[j]);
-      if (s >= threshold) out.push({ a: live[i].card_key, b: live[j].card_key, s: Math.round(s * 100) / 100 });
+      const sameQ = (live[i].question_ids || []).some((q) => (live[j].question_ids || []).includes(q));
+      if (s >= threshold || sameQ) out.push({ a: live[i].card_key, b: live[j].card_key, s: Math.round(Math.max(s, sameQ ? threshold : 0) * 100) / 100 });
     }
   }
   return out.sort((p, q) => q.s - p.s);

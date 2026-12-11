@@ -150,7 +150,8 @@ test('fitAssignments follows the slide numbers and leaves out questions outside 
   assert.deepEqual(out[1].chapter_ids, []);
   assert.equal(out[1].in_script, false);
   assert.deepEqual(out[2].chapter_ids, ['B']);
-  assert.deepEqual(out[3].chapter_ids, ['A', 'B']);
+  assert.deepEqual(out[3].chapter_ids, ['A'], 'one chapter on a tie');
+  assert.deepEqual(S.fitAssignments([{ qid: 'q5', slides: [15, 32, 33] }], chapters)[0].chapter_ids, ['B'], 'the chapter with most slides');
   assert.deepEqual(S.fitAssignments(list, chapters)[1].chapter_ids, ['A'], 'a full run keeps the choice of the AI');
 });
 
@@ -159,4 +160,9 @@ test('a question only brings slides of its own chapter', () => {
   const by = S.questionsByChapter([{ qid: 'q', text: 't' }], [{ qid: 'q', chapter_ids: ['A'], slides: [5, 12] }], chapters);
   assert.deepEqual(by.get('A')[0].slides, [12]);
   assert.deepEqual(S.keepSlides([{ slide: 11, decision: 'karte' }], [{ slides: [5, 12] }], 10, 20), [11, 12]);
+});
+
+test('cards that answer the same question are a duplicate pair', () => {
+  const cards = [{ card_key: 'a', question: 'Warum x?', back: 'eins', question_ids: ['q1'] }, { card_key: 'b', question: 'Wieso y?', back: 'zwei', question_ids: ['q1'] }];
+  assert.equal(S.duplicatePairs(cards, 0.6).length, 1);
 });
