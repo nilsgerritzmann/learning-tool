@@ -483,13 +483,21 @@ function renderNewTopic() {
 const topicExtra = (d) => ({ course: d.course || 'hauptvorlesung_theorie', examKind: d.examKind || 'wissen' });
 
 /**
- * One lecture script and no outline document: the path is built as a knowledge tree (chapters, sections with pages, concepts).
- * Several documents, a syllabus or only exams: the plain outline as before.
+ * Slides or scripts and no outline document: the path is built as a knowledge tree (chapters, sections with pages, concepts).
+ * Several script files are read as one script, page after page in the order they were added; each keeps its page range (parts).
+ * A syllabus, text notes or only exams: the plain outline as before.
  */
 function scriptOf(d) {
   const mats = d.files.filter((f) => f.bucket === 'material');
   const others = d.files.filter((f) => f.bucket === 'other');
-  return mats.length === 1 && !others.length && ['pdf', 'pptx', 'docx'].includes(mats[0].kind) && mats[0].sections?.length ? mats[0] : null;
+  if (!mats.length || others.length || !mats.every((f) => ['pdf', 'pptx', 'docx'].includes(f.kind) && f.sections?.length)) return null;
+  if (mats.length === 1) return mats[0];
+  let page = 0;
+  const parts = mats.map((f) => { const from = page + 1; page += f.sections.length; return { name: f.name, from, to: page, file: f.file || null }; });
+  return {
+    name: mats.map((f) => f.name.replace(/\.[^.]+$/, '')).join(' + ').slice(0, 200), kind: 'pdf', bucket: 'material',
+    sections: mats.flatMap((f) => f.sections), text: mats.map((f) => f.text).join('\n\n'), words: mats.reduce((a, f) => a + (f.words || 0), 0), images: [], parts,
+  };
 }
 
 /** Step two: the generated path as plain text, so fixing it is just typing. */
@@ -542,7 +550,9 @@ function renderTreeCheck() {
     busy(e.target, true, 'Creating…');
     const d = draft;
     const t = await M.createTopicFromTree({ name: d.name, deadline: d.deadline, tree: edited, extra: topicExtra(d) });
-    await saveSources(t.id, d.files);
+    // the script is kept as one source with page numbers that match the tree, the rest as they are
+    const script = scriptOf(d);
+    await saveSources(t.id, script?.parts ? [script, ...d.files.filter((f) => f.bucket !== 'material')] : d.files);
     draft = null;
     const started = AI.aiReady() ? await Q.planQueue(t) : 0;
     toast(started ? `${d.name} created. Cards for the first sections are being written.` : `${d.name} created.`);
@@ -554,8 +564,13 @@ function renderTreeCheck() {
 async function saveSources(topicId, files) {
   if (!files.length) return;
   const rows = await M.addSources(topicId, files);
-  // the script PDFs stay on this device, for slide pictures on cards
-  await Promise.all(rows.map((r, i) => (files[i].file && files[i].bucket === 'material' ? putFile(r.id, files[i].file) : null)));
+  // the script PDFs stay on this device, for slide pictures on cards; a merged script keeps one file per part
+  await Promise.all(rows.flatMap((r, i) => {
+    const f = files[i];
+    if (f.bucket !== 'material') return [];
+    if (f.parts) return f.parts.map((p, k) => (p.file ? putFile(`${r.id}#${k}`, p.file) : null));
+    return f.file ? [putFile(r.id, f.file)] : [];
+  }));
 }
 
 

@@ -31,7 +31,12 @@ def make_pdf(folder):
              ('Besonderheiten', 'Stochastizitaet: Hoehe und Zeitpunkt ungewiss'),
              ('Rueckstellungen', 'Schwankungsrueckstellung glaettet die Schadenbelastung'),
              ('Rueckstellungen', 'Beitragsueberträge grenzen Beitraege periodengerecht ab')]
-    for t, body in pages:
+    # the script comes as two files, pages 1-3 and 4-6: they are read as one script with pages 1-6
+    path2 = os.path.join(folder, 'script2.pdf')
+    for k, (t, body) in enumerate(pages):
+        if k == 3:
+            c.save()
+            c = canvas.Canvas(path2, pagesize=landscape(A4))
         c.setFont('Helvetica-Bold', 20); c.drawString(40, 520, t)
         c.setFont('Helvetica', 12); c.drawString(60, 480, body)
         c.showPage()
@@ -43,7 +48,7 @@ def make_pdf(folder):
     c.drawString(40, 780, 'b) Wozu dient die Schwankungsrueckstellung?')
     c.drawString(40, 760, 'c) Was ist Solvency II?')
     c.showPage(); c.save()
-    return path, exam
+    return [path, path2], exam
 
 
 def slides_in(text):
@@ -139,8 +144,8 @@ def main():
             page.goto(BASE + '#new')
             page.wait_for_selector('#new-top')
             page.fill('input[name=name]', 'Versicherung')
-            page.set_input_files('#nt-files', [pdf, exam])
-            page.wait_for_selector('.nt-file:nth-child(2)')
+            page.set_input_files('#nt-files', [*pdf, exam])
+            page.wait_for_selector('.nt-file:nth-child(3)')
             check(page.eval_on_selector('.nt-file:has-text("Fragenkatalog") .nt-kind .on', 'b => b.dataset.kind') == 'exam', 'the question catalogue is taken as an exam')
             page.click('#build')
             page.wait_for_selector('#ol')
@@ -165,6 +170,8 @@ def main():
             secs = [c for c in data['concepts'] if c['parent']]
             chs = [c for c in data['concepts'] if not c['parent']]
             check(len(chs) == 2 and len(secs) == 2, 'chapters and sections become nodes, concepts do not')
+            parts = ev("async () => (await import('./js/store.js')).all('snippets').filter((x) => x.bucket === 'material').map((x) => [x.sections.length, x.parts])")
+            check(len(parts) == 1 and parts[0][0] == 6 and [p['from'] for p in parts[0][1]] == [1, 4], f'two script files are kept as one script with pages 1-6 ({parts})')
             s1 = next((c for c in secs if c['title'] == 'Charakteristika des Geschäfts'), None)
             s2 = next((c for c in secs if c['title'] != 'Charakteristika des Geschäfts'), None)
             check(s1 is not None and s1['pages'] == [3, 4], 'the edited section keeps its pages, without them in the title')

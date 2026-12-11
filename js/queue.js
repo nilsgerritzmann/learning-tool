@@ -210,7 +210,14 @@ async function writeWithPipeline(topic, concept) {
     let res;
     try {
       const byN = new Map(parts[i].map((x) => [x.n, x]));
-      const image = async (n) => { const x = byN.get(n); return x?.page && x.sourceId ? pageImage(x.sourceId, x.page) : ''; };
+      const image = async (n) => {
+        const x = byN.get(n);
+        if (!x?.page || !x.sourceId) return '';
+        // a script made of several files: find the file of this page and its page inside that file
+        const parts = get('snippets', x.sourceId)?.parts;
+        const k = parts ? parts.findIndex((p) => x.page >= p.from && x.page <= p.to) : -1;
+        return k >= 0 ? pageImage(`${x.sourceId}#${k}`, x.page - parts[k].from + 1) : pageImage(x.sourceId, x.page);
+      };
       const onStep = (what) => { const g = get('concepts', concept.id)?.gen; if (g?.state === 'running') M.setGen(concept.id, { ...g, step: parts.length > 1 ? `${what} (part ${i + 1} of ${parts.length})` : what }).then(emit).catch(() => {}); };
       res = await PL.writeSection({ label, key: `P${i + 1}`, slides: parts[i], questions: qs, concepts: concept.concepts || [], course: topic.course, examKind: topic.examKind || 'wissen', image, onStep });
     } catch (err) {

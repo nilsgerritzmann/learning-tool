@@ -37,7 +37,7 @@ export async function seedExamProfiles() {
 }
 
 export async function deleteTopic(id) {
-  const files = all('snippets').filter((x) => x.topicId === id).map((x) => x.id);
+  const files = all('snippets').filter((x) => x.topicId === id).flatMap((x) => [x.id, ...(x.parts || []).map((_, k) => `${x.id}#${k}`)]);
   import('./localfiles.js').then((L) => L.deleteFiles(files)).catch(() => {});
   for (const s of ['concepts', 'snippets', 'cards', 'reviews']) {
     await delMany(s, all(s).filter((x) => x.topicId === id).map((x) => x.id));
@@ -214,6 +214,7 @@ export async function addSources(topicId, list) {
   const rows = list.map((s) => ({
     id: uid(), topicId, conceptId: '', bucket: s.bucket || 'material', kind: s.kind || 'text',
     title: s.name || '', text: s.text || '', sections: s.sections || [], images: s.images || [], url: '', createdAt: now(),
+    ...(s.parts ? { parts: s.parts.map(({ name, from, to }) => ({ name, from, to })) } : {}),
   }));
   await putMany('snippets', rows);
   return rows;

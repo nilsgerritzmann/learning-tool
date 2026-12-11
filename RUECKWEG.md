@@ -1,6 +1,6 @@
 # Zurück zu einer älteren Version
 
-In der Nacht zum 11.12.2026 kamen die Versionen 2.7 bis 2.16 dazu. Zwei Stände sind als eigene Branches gesichert:
+In der Nacht zum 11.12.2026 kamen die Versionen 2.7 bis 2.21 dazu. Zwei Stände sind als eigene Branches gesichert:
 
 | Branch | Version | Stand |
 |---|---|---|
