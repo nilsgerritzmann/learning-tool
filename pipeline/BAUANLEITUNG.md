@@ -159,23 +159,30 @@ Danach liest Nils die Karten der zwei Kapitel selbst. Abweichungen im Stil werde
 - Prüfungsmaterial zeigt nur einen Ausschnitt möglicher Fragen. Ohne es ist die Auswahl geschätzt.
 - Folienbilder werden ganzseitig verwendet, nicht zugeschnitten.
 
-## 10 Stand im Repo (11.12.2026)
+## 10 Stand im Repo (11.12.2026, Version 2.16)
 
-Gebaut
-- `js/scriptcards.js` → alle Prüfungen ohne KI (Schema, Vollständigkeit je Schritt, Lücken, Faktencheck, Dopplungen, offene Punkte). Tests: `node --test tests/scriptcards.test.mjs`.
-- `js/pipeline.js` → Ablauf B bis J über die bestehende KI-Kette (`ai.js complete`). Jede Antwort wird gegen das Schema und die Schrittprüfung geprüft, bei Problemen bis zu dreimal mit der konkreten Fehlerliste neu angefragt. Zwischenstand nach jedem Schritt.
-- `tools/karten-test.html` → Testseite. PDFs hochladen, Art und Kurstyp wählen, optional nur bestimmte Folienbereiche, Lauf starten, bei Limit später "Weiter". Zeigt Karten mit Markierungen, Folienbilder und offene Punkte. Vergleich mit einer Gold-Datei aus `testdaten/`.
-- `tests/e2e_pipeline.py` → Browsertest mit gefälschtem Gemini. Prüft, dass vergessene Folien und Fragen erkannt, nachgefragt und gefüllt werden.
+In der App
+- "New topic": ein Ablagefeld, Dateiart je Datei per Umschalter (Script, Exam, Outline), automatisch erkannt. Kurs (Theory, Law & rules, Talks) und Klausur (Recall, With maths) als Umschalter, gespeichert am Topic (`course`, `examKind`).
+- Ein einzelnes Skript ohne Gliederungsdatei ergibt einen Wissensbaum (`buildTree`): Kapitel, Abschnitte mit Seiten, Konzepte. Mehrere Dateien oder eine Gliederung ergeben die einfache Gliederung wie bisher.
+- Karten schreibt die Warteschlange (`queue.js`) Abschnitt für Abschnitt mit `pipeline.writeSection`, sobald der Lernplan sie braucht:
+  1. Prüfungsfragen einmal je Topic lesen und Abschnitten zuordnen (`examQuestions` am Topic), dazu einmal das Klausurprofil.
+  2. Karten schreiben (Schritt 5). Jede Seite muss in einer Karte oder mit Grund in not_covered stehen. Die Klassifizierung (Schritt 4) entfällt hier, Schritt 5 übernimmt sie.
+  3. Lücken füllen (Schritt 6, höchstens 2 Runden), Faktencheck (7), Abdeckungstest gegen die Prüfungsfragen des Abschnitts (8) mit einer weiteren Füllrunde.
+  4. Neue Karten, die einer Karte eines anderen Abschnitts ähneln, werden markiert. Dann warten sie als Entwürfe auf die Prüfung.
+- Bildlastige Seiten gehen als Bild an Gemini, wenn das Skript-PDF auf diesem Gerät liegt (`localfiles.js`). Karten mit image_slide bekommen die Folie als Bild auf der Antwortseite.
+- Abschnitte mit mehr als 45 Seiten werden in Teilen geschrieben. Scheitert die Pipeline aus einem anderen Grund als einem Limit, schreibt der Abschnitt einfache Karten.
+- Ein Abschnitt ohne Lerninhalt wird als fertig mit Begründung markiert.
+- PL-300 und ältere Topics ohne `course` nutzen weiter die einfachen Karten (`makeCards`).
+
+Testseite
+- `tools/karten-test.html` läuft weiter getrennt mit dem vollen Ablauf inklusive Klassifizierung und Dopplungen, für Vergleiche mit Goldkarten.
 
 Abweichungen von dieser Anleitung
-- Kein `responseSchema` an Gemini. Die App fragt JSON über `responseMimeType` an, das Schema steht im Prompt und wird im Code geprüft. Das vermeidet Ablehnungen durch nicht unterstützte Schema-Felder.
-- Temperatur kommt aus `ai.js` (0,4 für JSON), nicht 0,2 bzw. 0.
-- Dopplungen werden über gemeinsame Wörter gefunden, nicht über Embeddings. Kein zusätzlicher API-Aufruf.
-- Nur PDF. Klausuren werden als Text gelesen, Skriptseiten als Text plus Bild bei bildlastigen Folien (höchstens 24 Bilder je Aufruf).
-- Der Lauf liegt im Browserspeicher des Geräts und lässt sich als JSON speichern und wieder laden.
-- Folienbereiche auf der Testseite ersetzen die Gliederung. Damit lassen sich die zwei Testkapitel laufen lassen, ohne das Tageslimit für das ganze Skript zu verbrauchen.
+- Kein `responseSchema` an Gemini. JSON über `responseMimeType`, Schema im Prompt, Prüfung im Code.
+- Dopplungen über gemeinsame Wörter, nicht über Embeddings.
+- Klausuren werden als Text gelesen, nicht als PDF geschickt.
+- Groq bekommt eine Anfrage, die sein Minutenlimit sprengt, einmal mit weniger Antwortplatz, sonst übernimmt Gemini.
 
-Noch nicht gebaut
-- Einbau in "New topic" und in die bestehende Prüfansicht der Entwürfe (`queue.js`, `model.addDrafts`).
-- Folienbilder als Bild auf der Kartenrückseite im Deck.
-- Verbindung mit `buildTree`. Seit Version 2.7 baut "New topic" aus einem einzelnen Skript einen Wissensbaum (Kapitel, Abschnitte mit Seiten, Konzepte). Die Pipeline nutzt das noch nicht.
+Offen
+- Kein Test mit echtem Gemini oder Groq. Alle Browsertests laufen mit gefälschten Antworten.
+- Prüfungsfragen werden nur beim ersten Abschnitt gelesen. Kommt später eine Klausur dazu, bleibt die alte Zuordnung.

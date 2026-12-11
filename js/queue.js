@@ -163,7 +163,13 @@ async function ensureExamQuestions(topic) {
   const modules = leaves.map((l) => ({ key: keyOf.get(l.id), title: P.pathOf(l).join(' - '), from: l.pages?.[0], to: l.pages?.[1] }));
   const paged = leaves.every((l) => Array.isArray(l.pages));
   const slides = paged ? [...new Map(leaves.flatMap((l) => slidesOf(l)).map((x) => [x.n, x])).values()].sort((a, b) => a.n - b.n) : [];
-  const qs = await PL.examQuestions({ exams: exams.map((e) => ({ name: e.title, text: e.text })), modules, slides });
+  let qs = [];
+  try {
+    qs = await PL.examQuestions({ exams: exams.map((e) => ({ name: e.title, text: e.text })), modules, slides });
+  } catch (err) {
+    if (['limit', 'busy', 'auth'].includes(err?.kind)) throw err; // try again when the AI is back
+    console.error(err); // the exams could not be read: write the cards without them rather than not at all
+  }
   const idOf = new Map([...keyOf].map(([id, k]) => [k, id]));
   const list = qs.map((q) => ({ ...q, moduleIds: q.moduleKeys.map((k) => idOf.get(k)).filter(Boolean) }));
   await M.updateTopic(topic.id, { examQuestions: list });

@@ -20,9 +20,9 @@ Open **Topic settings**, paste a sample exam, a summary of one or a link, and th
 mock exam questions and flashcards follow it. Questions that allow several correct answers are supported. PL-300 topics start with a profile
 written from the official practice assessment.
 
-## Cards from a lecture script (in testing)
+## Cards from a lecture script
 
-`pipeline/` holds rules, prompts and schemas for turning lecture scripts, guest lectures, past exams and question catalogues into cards in a fixed personal style. `js/pipeline.js` runs the steps over the chain of AIs, `js/scriptcards.js` checks after every step that no slide and no exam question is lost. `tools/karten-test.html` is a test page for it; it is not part of the app yet. See `pipeline/BAUANLEITUNG.md`.
+Topics made with New topic get their cards from the script pipeline: `pipeline/` holds rules, prompts and schemas, `js/pipeline.js` writes a section's cards over the chain of AIs (generate, fill gaps, fact check, test against the exam questions of the section), `js/scriptcards.js` checks after every step that no page and no exam question is lost. Past exams and question catalogues are read once per topic and assigned to sections. The script PDF stays on the device (`js/localfiles.js`) so tables and diagrams can go to Gemini as pictures and onto the answer side of a card. `tools/karten-test.html` runs the full pipeline on chosen slide ranges for comparisons. See `pipeline/BAUANLEITUNG.md`.
 
 ## Tests
 
