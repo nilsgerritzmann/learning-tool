@@ -990,7 +990,7 @@ function openAdd({ conceptId = '', url = '' } = {}) {
 
   const pill = (name, items, on) => `<div class="pill" role="radiogroup">${items.map(([v, label]) => `<label><input type="radio" name="${name}" value="${v}" ${v === on ? 'checked' : ''}><span>${label}</span></label>`).join('')}</div>`;
   const box = modal(`<div class="add-sheet">
-    <div class="row between"><h2>Add a module</h2><button class="icon" id="add-close" title="Close (Esc)">✕</button></div>
+    <div class="row between"><h2>${get('topics', tId)?.template === 'pl300' ? 'Add a module' : 'Add knowledge'}</h2><button class="icon" id="add-close" title="Close (Esc)">✕</button></div>
     <div id="add-body"></div>
     <div class="add-bar" id="add-bar">
       ${pill('add-mode', [['quiz', 'Quiz'], ['cards', 'Flashcards']], addMode())}
@@ -1048,7 +1048,7 @@ function openAdd({ conceptId = '', url = '' } = {}) {
       return;
     }
     body.innerHTML = `
-      <textarea id="add-text" rows="7" placeholder="Paste a link to a Learn module, its text or a screenshot"></textarea>
+      <textarea id="add-text" rows="7" placeholder="${get('topics', tId)?.template === 'pl300' ? 'Paste a link to a Learn module, its text or a screenshot' : 'Paste a text, a link or a screenshot'}"></textarea>
       <div class="thumbs" id="add-imgs"></div>
       <p class="sub" id="add-source"></p>`;
     const ta = $('#add-text', body);
