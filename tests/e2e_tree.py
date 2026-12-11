@@ -12,6 +12,7 @@ PORT = 8129
 BASE = f'http://localhost:{PORT}/'
 CORS = {'access-control-allow-origin': '*', 'access-control-allow-headers': '*'}
 seen = []
+images_sent = []
 fails = 0
 
 
@@ -70,7 +71,7 @@ def pipeline(user):
         cards = []
         for i, n in enumerate(nums[:-1]):  # leaves the last page out on purpose
             cards.append({'card_key': f'{key}-{i + 1:02d}', 'chapter_label': 'X', 'question': f'Was steht auf Seite {n}?', 'back': f'→ Inhalt von Seite {n}\n- Punkt',
-                          'image_slide': None, 'source_slides': [n], 'question_ids': q if i == 0 else [], 'derived': False, 'concept': concepts[i % len(concepts)] if concepts else ''})
+                          'image_slide': n if i == 0 else None, 'source_slides': [n], 'question_ids': q if i == 0 else [], 'derived': False, 'concept': concepts[i % len(concepts)] if concepts else ''})
         return {'cards': cards, 'not_covered': []}
     if step == '6':
         missing = [int(x) for x in re.findall(r'\d+', re.search(r'Folien ohne Karte: ([^\n]*)', user).group(1))]
@@ -112,6 +113,9 @@ def gemini(route):
     body = req.post_data_json or {}
     system = ''.join(p.get('text', '') for p in (body.get('systemInstruction') or {}).get('parts', []))
     user = ''.join(p.get('text', '') for c in body.get('contents', []) for p in c.get('parts', []) if 'text' in p)
+    imgs = sum(1 for c in body.get('contents', []) for p in c.get('parts', []) if 'inline_data' in p)
+    if '# Schritt 5' in user:
+        images_sent.append(imgs)
     out = json.dumps(answer(system, user), ensure_ascii=False)
     route.fulfill(status=200, content_type='application/json', headers=CORS, body=json.dumps({'candidates': [{'content': {'parts': [{'text': out}]}, 'finishReason': 'STOP'}]}))
 
@@ -179,6 +183,9 @@ def main():
             check(any('filled' in (c['flags'] or []) for c in c1), 'the page the AI left out is filled and marked')
             check(c1 and c1[0]['front'].startswith('Besonderheiten - Charakteristika des Geschäfts:'), 'the front starts with chapter and section')
             check(all(c['status'] == 'draft' for c in data['cards']), 'the cards wait as drafts for the check')
+            check(images_sent and all(n >= 1 for n in images_sent), f'slide pictures of thin slides go to Gemini ({images_sent})')
+            imgs = ev("""async () => { const S = await import('./js/store.js'); return S.all('cards').filter((c) => c.image).map((c) => [c.image.slice(0, 15), c.imageOnBack, c.image.length]); }""")
+            check(len(imgs) == 2 and all(i[0] == 'data:image/jpeg' and i[1] is True and i[2] < 400000 for i in imgs), f'a card with image_slide gets the slide picture on its answer side ({[(i[1], i[2]) for i in imgs]})')
             page.goto(BASE + '#review-' + s1['id'])
             page.wait_for_selector('.rv-row')
             check('Zeitraumbezogenheit' in page.inner_text('.rv-list') and 'added to close a gap' in page.inner_text('.rv-list'), 'the review shows concept and marks')

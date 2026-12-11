@@ -38,6 +38,15 @@ function keyHelp(preset, key, label) {
   return `${label} did not accept the key.${hint} Copy it again from ${where || 'the service'} and paste it in Settings.`;
 }
 
+/** True when the AI in use can read pictures: Claude, or a Gemini in the free list that is not resting. */
+export function canSeeImages() {
+  const s = settings();
+  if (s.provider === 'claude' || s.provider === 'builtin') return true;
+  if (s.provider !== 'free') return false;
+  const t = Date.now();
+  return activeChain().some((e) => presetOf(e).kind === 'gemini' && !(resting.get(e.id) > t));
+}
+
 /** Free AIs that are switched on and filled in, in the order they are tried. */
 export const activeChain = () => settings().chain.filter(usable);
 

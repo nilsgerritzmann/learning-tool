@@ -411,8 +411,17 @@ export async function examQuestions({ exams, modules, slides = [], log = () => {
  * slides: [{ n, title, text }] with the page numbers of the script (or 1..k). questions: [{ qid, text, kind, slides }].
  * Returns { cards: [app cards], open: [sentences], calls }. Throws AI errors of kind limit/busy/auth.
  */
-export async function writeSection({ label, key = 'A', slides, questions = [], concepts = [], course = 'hauptvorlesung_theorie', examKind = 'wissen', log = () => {} }) {
+export async function writeSection({ label, key = 'A', slides, questions = [], concepts = [], course = 'hauptvorlesung_theorie', examKind = 'wissen', image = null, log = () => {} }) {
   const a = await loadAssets();
+  // slide pictures go along when a model that can read them is in the chain; the text always goes
+  const seeing = !!image && AI.canSeeImages();
+  const pics = async (nums) => {
+    if (!seeing) return [];
+    const out = [];
+    for (const n of nums.slice(0, 16)) { const url = await image(n); if (url) out.push({ n, url }); }
+    return out;
+  };
+  const heavy = slides.filter((x) => S.isImageHeavy(`${x.title}\n${x.text}`)).map((x) => x.n);
   const sprache = S.guessLanguage(slides.map((x) => x.text).join('\n'));
   const all = slides.map((x) => x.n);
   const from = Math.min(...all), to = Math.max(...all);
@@ -426,7 +435,7 @@ export async function writeSection({ label, key = 'A', slides, questions = [], c
   const gen = await step('05_karten_generieren', {
     ...base, KURSTYP: course, KLAUSURTYP: examKind, SPRACHE: sprache, KAPITEL_ID: key,
     FRAGEN_DES_KAPITELS: qBlock, KONZEPTE: conceptBlock, FOLIEN_KARTE: S.slideBlock(slides),
-  }, { check: (d) => check(d.cards, d.not_covered).problems.filter((p) => !/^These (slides|questions)/.test(p)), maxTokens: 14000, log });
+  }, { images: await pics(heavy), check: (d) => check(d.cards, d.not_covered).problems.filter((p) => !/^These (slides|questions)/.test(p)), maxTokens: 14000, log });
   calls++;
   let cards = gen.data?.cards || [];
   let notCovered = gen.data?.not_covered || [];
@@ -443,7 +452,7 @@ export async function writeSection({ label, key = 'A', slides, questions = [], c
       FEHLENDE_FRAGEN: questions.filter((q) => c.missingQids.includes(q.qid)).map((q) => `${q.qid}: ${q.text}`).join('\n') || '(keine)',
       FEHLENDE_PUNKTE: points.join('\n') || '(keine)',
       FOLIEN: S.slideBlock(slides, need.size ? [...need] : null),
-    }, { maxTokens: 10000, log });
+    }, { images: await pics([...need].filter((n) => heavy.includes(n))), maxTokens: 10000, log });
     calls++;
     if (r.data) {
       cards = S.applyGapFill(cards, r.data);
@@ -461,7 +470,7 @@ export async function writeSection({ label, key = 'A', slides, questions = [], c
     const r = await step('07_faktencheck', {
       KARTEN: JSON.stringify(target.map(({ card_key, chapter_label, question, back, source_slides, derived }) => ({ card_key, chapter_label, question, back, source_slides, derived }))),
       FOLIEN: S.slideBlock(slides, src),
-    }, { check: (d) => S.checkFactcheck(d.checks, target), maxTokens: 12000, log });
+    }, { images: await pics([...new Set([...target.map((c) => c.image_slide).filter(Boolean), ...src.filter((n) => heavy.includes(n))])]), check: (d) => S.checkFactcheck(d.checks, target), maxTokens: 12000, log });
     calls++;
     if (r.data) cards = S.applyFactcheck(cards, r.data.checks);
   };
@@ -488,6 +497,8 @@ export async function writeSection({ label, key = 'A', slides, questions = [], c
   const final = check(cards, notCovered);
   const names = concepts.map((c) => String(c.title || c).toLowerCase());
   const out = S.toAppCards(cards.map((c) => ({ ...c, chapter_label: label }))).map((c) => ({ ...c, concept: names.includes(String(c.concept || '').toLowerCase()) ? concepts[names.indexOf(String(c.concept).toLowerCase())].title || c.concept : '' }));
+  // a card whose answer is a table or diagram carries the slide picture on its answer side
+  if (image) for (const c of out) if (c.imageSlide) { const url = await image(c.imageSlide); if (url) { c.image = url; c.imageOnBack = true; } }
   const open = [
     ...final.missingSlides.map((x) => `Page ${x} has no card.`),
     ...final.missingQids.map((q) => `Exam question ${q} has no card: ${questions.find((x) => x.qid === q)?.text || ''}`),

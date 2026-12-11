@@ -7,6 +7,7 @@ import * as P from './plan.js';
 import * as M from './model.js';
 import * as AI from './ai.js';
 import * as PL from './pipeline.js';
+import { pageImage } from './localfiles.js';
 import { assignSections, assignByPages, piecesOf, allot, budgetFor, CAP } from './chunk.js';
 
 export { CAP };
@@ -148,7 +149,7 @@ const MAX_SLIDES = 45; // pages per call; a longer section is written in parts
 function slidesOf(concept) {
   const secs = moduleSections(concept);
   let next = Math.max(0, ...secs.map((x) => x.page || 0));
-  return secs.map((x) => ({ n: x.page || ++next, title: x.title || '', text: x.text || '', sourceId: x.sourceId }));
+  return secs.map((x) => ({ n: x.page || ++next, page: x.page || 0, title: x.title || '', text: x.text || '', sourceId: x.sourceId }));
 }
 
 /** Exam questions of a topic, read once from its exam documents and assigned to its sections. */
@@ -199,7 +200,9 @@ async function writeWithPipeline(topic, concept) {
     const qs = questions.filter((q) => (q.slides || []).some((n) => nums.has(n)) || (i === 0 && !(q.slides || []).some((n) => slides.some((x) => x.n === n))));
     let res;
     try {
-      res = await PL.writeSection({ label, key: `P${i + 1}`, slides: parts[i], questions: qs, concepts: concept.concepts || [], course: topic.course, examKind: topic.examKind || 'wissen' });
+      const byN = new Map(parts[i].map((x) => [x.n, x]));
+      const image = async (n) => { const x = byN.get(n); return x?.page && x.sourceId ? pageImage(x.sourceId, x.page) : ''; };
+      res = await PL.writeSection({ label, key: `P${i + 1}`, slides: parts[i], questions: qs, concepts: concept.concepts || [], course: topic.course, examKind: topic.examKind || 'wissen', image });
     } catch (err) {
       if (['limit', 'busy', 'auth'].includes(err?.kind)) throw err;
       // the pipeline could not finish: fall back to the simple cards, so the section is not left empty

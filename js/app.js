@@ -9,6 +9,7 @@ import { VERSION, VERSION_DATE } from './version.js';
 import { readFile, ACCEPT, guessBucket } from './files.js';
 import { correctSet, isMulti, isRight } from './exam.js';
 import { treeText, parseTreeText } from './tree.js';
+import { putFile } from './localfiles.js';
 import { GRADES, Rating, preview, humanInterval, recall, isNew } from './srs.js';
 import { $, $$, esc, md, pct, fmtDate, relDue, bar, masteryColor, toast, modal, closeModal, confirmBox, promptBox, busy, attachSmartPaste } from './ui.js';
 import { platform, initPlatform, isArtifact, isWeb, canFetchPages, fetchPage, saveImage, downloadText, drawIcon } from './platform.js';
@@ -446,7 +447,7 @@ function renderNewTopic() {
       try {
         const src = await readFile(file, (i, total) => { draft.reading = `Reading ${file.name} · page ${i} of ${total}`; const el = $('.nt-reading'); if (el) el.lastChild.textContent = draft.reading; });
         const bucket = guessBucket(file.name, src.text, src.sections.length);
-        draft.files.push({ ...src, bucket, uid: Math.random().toString(36).slice(2, 9) });
+        draft.files.push({ ...src, bucket, uid: Math.random().toString(36).slice(2, 9), ...(src.kind === 'pdf' ? { file } : {}) });
         if (!draft.name && bucket === 'material') draft.name = file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim().slice(0, 60);
       } catch (err) { toast(err.message, { type: 'bad', ms: 6000 }); }
     }
@@ -551,7 +552,10 @@ function renderTreeCheck() {
 
 /** The documents stay with the topic, unsorted, until cards are made from them. */
 async function saveSources(topicId, files) {
-  if (files.length) await M.addSources(topicId, files);
+  if (!files.length) return;
+  const rows = await M.addSources(topicId, files);
+  // the script PDFs stay on this device, for slide pictures on cards
+  await Promise.all(rows.map((r, i) => (files[i].file && files[i].bucket === 'material' ? putFile(r.id, files[i].file) : null)));
 }
 
 
@@ -632,7 +636,7 @@ function renderReview(id) {
     <div class="rv-list">
       ${cards.map((cd, i) => `<div class="rv-row" data-id="${cd.id}">
         <label class="rv-pick"><input type="checkbox" checked aria-label="Keep card ${i + 1}"></label>
-        <div class="cand-body"><textarea data-front rows="2" aria-label="Question">${esc(cd.front)}</textarea><textarea data-back rows="${Math.min(8, Math.max(2, cd.back.split('\n').length + 1))}" aria-label="Answer">${esc(cd.back)}</textarea>${rvMarks(cd)}</div></div>`).join('')}
+        <div class="cand-body"><textarea data-front rows="2" aria-label="Question">${esc(cd.front)}</textarea><textarea data-back rows="${Math.min(8, Math.max(2, cd.back.split('\n').length + 1))}" aria-label="Answer">${esc(cd.back)}</textarea>${cd.image ? `<img class="rv-img" src="${esc(cd.image)}" alt="Slide on the answer side">` : ''}${rvMarks(cd)}</div></div>`).join('')}
     </div>
     <div class="rv-bar">
       <button class="btn ghost small" id="rv-again">Write again</button>
@@ -1206,7 +1210,8 @@ function bindSnippetActions() {
 
 function cardFaceHtml(c) {
   if (c.type === 'mc') return `<div class="md card-q">${md(c.front)}</div><ol class="opts">${c.options.map((o, i) => `<li class="${correctSet(c).includes(i) ? 'right' : ''}">${esc(o)}</li>`).join('')}</ol>${c.explanation ? `<div class="sub md">${md(c.explanation)}</div>` : ''}`;
-  return `<div class="md card-q">${md(c.front)}</div>${c.image ? `<img class="card-img" src="${esc(c.image)}" alt="">` : ''}<div class="md card-a">${md(c.back)}</div>`;
+  const img = c.image ? `<img class="card-img" src="${esc(c.image)}" alt="">` : '';
+  return `<div class="md card-q">${md(c.front)}</div>${c.imageOnBack ? '' : img}<div class="md card-a">${md(c.back)}</div>${c.imageOnBack ? img : ''}`;
 }
 
 function cardRow(c) {
@@ -1387,8 +1392,8 @@ function drawStudy() {
         <article class="study-card">
           <div class="row between wrap gap"><a class="chip blue" href="#concept-${concept.id}">${esc(concept.title)}</a>${mc ? `<span class="chip yellow">${card.beyond ? 'Beyond the module' : 'Question'}</span>${multi ? '<span class="chip">Multiple answers</span>' : ''}` : fresh ? '<span class="chip yellow">New card</span>' : ''}</div>
           <div class="question md">${md(card.front)}</div>
-          ${card.image ? `<img class="card-img" src="${esc(card.image)}" alt="">` : ''}
-          ${!mc && s.revealed ? `<div class="answer md">${md(card.back)}</div>` : ''}
+          ${card.image && !card.imageOnBack ? `<img class="card-img" src="${esc(card.image)}" alt="">` : ''}
+          ${!mc && s.revealed ? `<div class="answer md">${md(card.back)}</div>${card.image && card.imageOnBack ? `<img class="card-img" src="${esc(card.image)}" alt="">` : ''}` : ''}
           ${answer}
         </article>
       </div>

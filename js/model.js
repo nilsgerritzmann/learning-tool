@@ -37,6 +37,8 @@ export async function seedExamProfiles() {
 }
 
 export async function deleteTopic(id) {
+  const files = all('snippets').filter((x) => x.topicId === id).map((x) => x.id);
+  import('./localfiles.js').then((L) => L.deleteFiles(files)).catch(() => {});
   for (const s of ['concepts', 'snippets', 'cards', 'reviews']) {
     await delMany(s, all(s).filter((x) => x.topicId === id).map((x) => x.id));
   }
@@ -230,7 +232,7 @@ function cardRecord(concept, c, status, origin) {
     type: c.type === 'mc' ? 'mc' : 'flashcard',
     front: c.front || '', back: c.back || '',
     options: c.type === 'mc' ? c.options : [], correct: c.type === 'mc' ? c.correct : 0,
-    explanation: c.explanation || '', image: c.image || '', concept: c.concept || '', flags: c.flags || [],
+    explanation: c.explanation || '', image: c.image || '', concept: c.concept || '', flags: c.flags || [], ...(c.imageOnBack ? { imageOnBack: true } : {}),
     sourceIds: c.sourceIds || [], status, origin, srs: newSrs(), createdAt: now(),
   };
 }
