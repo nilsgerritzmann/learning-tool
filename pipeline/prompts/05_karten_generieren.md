@@ -11,7 +11,9 @@ Kapitel: {{KAPITEL_TITEL}}
 Sprache der Karten: Sprache des Skripts ({{SPRACHE}})
 Fragen zu diesem Kapitel (jede muss am Ende von mindestens einer Karte beantwortet werden):
 {{FRAGEN_DES_KAPITELS}}
-Folien mit decision "karte" (Text, Folienbilder angehängt):
+Konzepte dieses Abschnitts (für das Feld concept):
+{{KONZEPTE}}
+Folien (Text, Folienbilder bei bildlastigen Folien angehängt):
 {{FOLIEN_KARTE}}
 
 ## Aufgabe
@@ -19,7 +21,7 @@ Erzeuge die Karten für dieses Kapitel nach Regelwerk und im Stil der Beispielka
 Die Beispielkarten zeigen nur Stil und Aufbau von Frage und Rückseite. Ihre Inhalte gehören nicht zu diesem Kapitel und werden nicht übernommen.
 
 Pflichten
-1. Jede Folie aus der Eingabe steht in source_slides mindestens einer Karte. Wenn eine Folie trotzdem keine Karte bekommt, steht sie in not_covered mit Grund.
+1. Jede Folie aus der Eingabe steht in source_slides mindestens einer Karte oder in not_covered mit Grund. Folien ohne Karteninhalt laut Regelwerk (Gliederung, Orga, Unternehmensbeispiele, Statistiken, Rechenbeispiele, Literatur usw.) gehören mit Grund in not_covered.
 2. Jede Frage steht in question_ids mindestens einer Karte, deren Rückseite die Frage vollständig beantwortet. Mehrteilige Fragen werden in allen Teilen beantwortet.
 3. Die Vorderseite darf die Formulierung einer Prüfungsfrage übernehmen. Wenn die Frage einen konkreten Fall enthält, formulierst du sie allgemein.
 4. Fragt eine Prüfungsfrage nach Zweck, Vorteil oder Begründung und das Skript sagt es nicht ausdrücklich, leitest du die Antwort aus dem Skript ab, kennzeichnest die Zeile mit "(abgeleitet)" und setzt derived = true.
@@ -29,6 +31,7 @@ Pflichten
 8. chapter_label: "{{KAPITEL_TITEL}}" oder "{{KAPITEL_TITEL}} - Unterkapitel", wenn das Kapitel klar getrennte Blöcke hat.
 9. Bündeln wie im Regelwerk. Eine Karte pro Thema, das in einer Klausur als eine Frage kommen könnte.
 10. card_key fortlaufend: {{KAPITEL_ID}}-01, {{KAPITEL_ID}}-02, ...
+11. concept: der Titel aus der Konzeptliste, um den es auf der Karte geht, genau so geschrieben. Leer lassen, wenn keiner passt oder die Liste leer ist.
 
 Bevor du antwortest, prüfst du selbst
 - Ist jede Frage aus der Liste in question_ids einer Karte?

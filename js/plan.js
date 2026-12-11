@@ -202,9 +202,9 @@ export function scenarioQueue(topic, now = new Date(), budget = newLeftToday(top
   const introduced = all('reviews').filter((r) => qIds.has(r.cardId) && r.wasNew && new Date(r.at).getTime() >= t0).length;
   const ready = new Map();
   // questions written from a module you read are your main way of learning it: all of them come, no daily cap
-  const fromModule = qs.filter((c) => isNew(c) && c.fromModule).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const fromModule = qs.filter((c) => isNew(c) && c.fromModule).sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
   const fresh = qs.filter((c) => isNew(c) && !c.fromModule && (c.retry || (ready.has(c.conceptId) ? ready.get(c.conceptId) : ready.set(c.conceptId, scenarioReady(c.conceptId)).get(c.conceptId))))
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')))
     .slice(0, Math.max(0, NEW_SCENARIOS_PER_DAY - introduced));
   // due questions always come; new ones only as far as the daily limit for new items allows
   return [...due, ...[...fromModule, ...fresh].slice(0, Math.max(0, budget))].map((c) => c.id);
@@ -227,7 +227,7 @@ export function buildQueue(topic, now = new Date(), extraNew = 0) {
     .sort((a, b) => new Date(a.srs.due) - new Date(b.srs.due));
   const fresh = active
     .filter(isNew)
-    .sort((a, b) => (order.get(a.conceptId) ?? 1e9) - (order.get(b.conceptId) ?? 1e9) || a.createdAt.localeCompare(b.createdAt))
+    .sort((a, b) => (order.get(a.conceptId) ?? 1e9) - (order.get(b.conceptId) ?? 1e9) || String(a.createdAt || '').localeCompare(String(b.createdAt || '')))
     .slice(0, plan.newToday + extraNew);
   // mix: after every 3 reviews, one new card
   const base = [];
@@ -249,7 +249,7 @@ export function aheadQueue(topic, n = 10) {
   const order = new Map(flatTree(topic.id).map((x, i) => [x.node.id, i]));
   return all('cards')
     .filter((c) => c.topicId === topic.id && c.status === 'active' && isKnowledge(c) && isNew(c))
-    .sort((a, b) => (order.get(a.conceptId) ?? 1e9) - (order.get(b.conceptId) ?? 1e9) || a.createdAt.localeCompare(b.createdAt))
+    .sort((a, b) => (order.get(a.conceptId) ?? 1e9) - (order.get(b.conceptId) ?? 1e9) || String(a.createdAt || '').localeCompare(String(b.createdAt || '')))
     .slice(0, n)
     .map((c) => c.id);
 }

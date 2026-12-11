@@ -6,6 +6,7 @@ import { all, get } from './store.js';
 import * as P from './plan.js';
 import * as M from './model.js';
 import * as AI from './ai.js';
+import * as PL from './pipeline.js';
 import { assignSections, assignByPages, piecesOf, allot, budgetFor, CAP } from './chunk.js';
 
 export { CAP };
@@ -27,7 +28,7 @@ const orderedLeaves = (topicId) => P.leaves(topicId);
 function sourcesOf(topicId) {
   return all('snippets')
     .filter((s) => s.topicId === topicId && s.conceptId === '' && (s.bucket === 'material' || s.bucket === 'other') && (s.sections || []).length)
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    .sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')))
     .map((s) => ({ id: s.id, title: s.title, sections: s.sections }));
 }
 
@@ -121,6 +122,7 @@ function earliestRetry() {
 
 async function writeModule(concept) {
   const topic = get('topics', concept.topicId);
+  if (topic?.course) return writeWithPipeline(topic, concept);
   const pieces = piecesOf(moduleSections(concept));
   if (!pieces.length) { await M.setGen(concept.id, { state: 'nomaterial', at: nowIso() }); return; }
   const lens = pieces.map((p) => p.text.length);
@@ -134,8 +136,70 @@ async function writeModule(concept) {
   }
   const cards = out.slice(0, CAP);
   if (!cards.length) throw new AI.AIError('No card came back for this module.', 'other');
+  if (!get('concepts', concept.id)) return; // the module was deleted while its cards were written
   await M.addDrafts(concept, cards);
   await M.setGen(concept.id, { state: 'review', n: cards.length, at: nowIso() });
+}
+
+// ---------- topics made with New topic: the script pipeline (pipeline/BAUANLEITUNG.md) ----------
+const MAX_SLIDES = 45; // pages per call; a longer section is written in parts
+
+/** The pages of a section as numbered slides: script page numbers when known, else 1..k. */
+function slidesOf(concept) {
+  const secs = moduleSections(concept);
+  let next = Math.max(0, ...secs.map((x) => x.page || 0));
+  return secs.map((x) => ({ n: x.page || ++next, title: x.title || '', text: x.text || '', sourceId: x.sourceId }));
+}
+
+/** Exam questions of a topic, read once from its exam documents and assigned to its sections. */
+async function ensureExamQuestions(topic) {
+  if (Array.isArray(topic.examQuestions)) return topic.examQuestions;
+  const exams = all('snippets').filter((s) => s.topicId === topic.id && s.bucket === 'exam' && (s.text || '').trim());
+  if (!exams.length) { await M.updateTopic(topic.id, { examQuestions: [] }); return []; }
+  const leaves = orderedLeaves(topic.id);
+  const keyOf = new Map(leaves.map((l, i) => [l.id, `M${i + 1}`]));
+  const modules = leaves.map((l) => ({ key: keyOf.get(l.id), title: P.pathOf(l).join(' - '), from: l.pages?.[0], to: l.pages?.[1] }));
+  const paged = leaves.every((l) => Array.isArray(l.pages));
+  const slides = paged ? [...new Map(leaves.flatMap((l) => slidesOf(l)).map((x) => [x.n, x])).values()].sort((a, b) => a.n - b.n) : [];
+  const qs = await PL.examQuestions({ exams: exams.map((e) => ({ name: e.title, text: e.text })), modules, slides });
+  const idOf = new Map([...keyOf].map(([id, k]) => [k, id]));
+  const list = qs.map((q) => ({ ...q, moduleIds: q.moduleKeys.map((k) => idOf.get(k)).filter(Boolean) }));
+  await M.updateTopic(topic.id, { examQuestions: list });
+  return list;
+}
+
+async function writeWithPipeline(topic, concept) {
+  if (!get('topics', topic.id) || !get('concepts', concept.id)) return; // deleted meanwhile
+  const slides = slidesOf(concept);
+  if (!slides.length) { await M.setGen(concept.id, { state: 'nomaterial', at: nowIso() }); return; }
+  const questions = (await ensureExamQuestions(topic)).filter((q) => (q.moduleIds || []).includes(concept.id));
+  const label = P.pathOf(concept).join(' - ');
+  const parts = [];
+  for (let i = 0; i < slides.length; i += MAX_SLIDES) parts.push(slides.slice(i, i + MAX_SLIDES));
+  const cards = [], open = [];
+  for (let i = 0; i < parts.length; i++) {
+    if (i) await sleep(GAP_MS);
+    const nums = new Set(parts[i].map((x) => x.n));
+    // a question goes to the part that holds its pages, or to the first part
+    const qs = questions.filter((q) => (q.slides || []).some((n) => nums.has(n)) || (i === 0 && !(q.slides || []).some((n) => slides.some((x) => x.n === n))));
+    let res;
+    try {
+      res = await PL.writeSection({ label, key: `P${i + 1}`, slides: parts[i], questions: qs, concepts: concept.concepts || [], course: topic.course, examKind: topic.examKind || 'wissen' });
+    } catch (err) {
+      if (['limit', 'busy', 'auth'].includes(err?.kind)) throw err;
+      // the pipeline could not finish: fall back to the simple cards, so the section is not left empty
+      const text = parts[i].map((x) => `## ${x.title}\n${x.text}`).join('\n\n');
+      const simple = await AI.makeCards({ topic, path: P.pathOf(concept), concept, concepts: concept.concepts || [], text, depth: 'exam' });
+      res = { cards: simple, open: [`Written the simple way: ${err.message}`] };
+    }
+    const src = [...new Set(parts[i].map((x) => x.sourceId).filter(Boolean))];
+    cards.push(...res.cards.map((c) => ({ ...c, sourceIds: src })));
+    open.push(...res.open);
+  }
+  if (!cards.length) throw new AI.AIError('No card came back for this section.', 'other');
+  if (!get('concepts', concept.id)) return; // the section was deleted while its cards were written
+  await M.addDrafts(concept, cards);
+  await M.setGen(concept.id, { state: 'review', n: cards.length, open, at: nowIso() });
 }
 
 export async function pump() {

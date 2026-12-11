@@ -14,7 +14,9 @@ export async function createTopic({ name, goal = '', deadline = '', extra = {} }
 }
 
 export async function updateTopic(id, patch) {
-  return put('topics', { ...get('topics', id), ...patch });
+  const t = get('topics', id);
+  if (!t) return null; // deleted meanwhile (e.g. while cards were being written): never bring back a half record
+  return put('topics', { ...t, ...patch });
 }
 
 /** Save the exam profile of a topic. An empty text switches the profile off (and stops the PL-300 starter from coming back). */
@@ -227,7 +229,7 @@ function cardRecord(concept, c, status, origin) {
     type: c.type === 'mc' ? 'mc' : 'flashcard',
     front: c.front || '', back: c.back || '',
     options: c.type === 'mc' ? c.options : [], correct: c.type === 'mc' ? c.correct : 0,
-    explanation: c.explanation || '', image: c.image || '', concept: c.concept || '',
+    explanation: c.explanation || '', image: c.image || '', concept: c.concept || '', flags: c.flags || [],
     sourceIds: c.sourceIds || [], status, origin, srs: newSrs(), createdAt: now(),
   };
 }
@@ -251,7 +253,9 @@ export async function addCards(concept, cards, { origin = 'ai', sourceIds = [] }
 }
 
 export async function updateCard(id, patch) {
-  return put('cards', { ...get('cards', id), ...patch });
+  const c = get('cards', id);
+  if (!c) return null; // deleted meanwhile
+  return put('cards', { ...c, ...patch });
 }
 
 export async function recordQuizAnswer(cardId, right) {

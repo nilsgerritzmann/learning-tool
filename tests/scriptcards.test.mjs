@@ -11,7 +11,7 @@ test('fill replaces placeholders and refuses leftovers', () => {
 });
 
 test('every prompt names only placeholders that exist', () => {
-  const known = ['FOLIENTITEL', 'ANZAHL_FOLIEN', 'ANZAHL', 'DOKUMENTTYP', 'KAPITEL', 'FRAGEN', 'FRAGEN_DES_KAPITELS', 'REGELWERK', 'BEISPIELE', 'KURSTYP', 'KLAUSURTYP', 'QUELLENART', 'PRUEFUNGSMATERIAL_JA_NEIN', 'KAPITEL_ID', 'KAPITEL_TITEL', 'VON', 'BIS', 'SPRACHE', 'FOLIEN', 'FOLIEN_KARTE', 'KARTEN', 'KARTE_A', 'KARTE_B', 'FEHLENDE_FOLIEN', 'FEHLENDE_FRAGEN', 'FEHLENDE_PUNKTE', 'AEHNLICHKEIT'];
+  const known = ['FOLIENTITEL', 'ANZAHL_FOLIEN', 'ANZAHL', 'DOKUMENTTYP', 'KAPITEL', 'FRAGEN', 'FRAGEN_DES_KAPITELS', 'REGELWERK', 'BEISPIELE', 'KURSTYP', 'KLAUSURTYP', 'QUELLENART', 'PRUEFUNGSMATERIAL_JA_NEIN', 'KAPITEL_ID', 'KAPITEL_TITEL', 'VON', 'BIS', 'SPRACHE', 'FOLIEN', 'FOLIEN_KARTE', 'KARTEN', 'KARTE_A', 'KARTE_B', 'FEHLENDE_FOLIEN', 'FEHLENDE_FRAGEN', 'FEHLENDE_PUNKTE', 'AEHNLICHKEIT', 'KONZEPTE'];
   for (const f of ['01_gliederung', '02_fragen_extrahieren', '03_fragen_zuordnen', '04_folien_klassifizieren', '05_karten_generieren', '06_luecken_fuellen', '07_faktencheck', '08_abdeckungstest', '09_zusammenfuehren']) {
     const t = readFileSync(new URL(`../pipeline/prompts/${f}.md`, import.meta.url), 'utf8');
     for (const m of t.match(/\{\{([A-Z_]+)\}\}/g) || []) assert.ok(known.includes(m.slice(2, -2)), `${f}: ${m}`);

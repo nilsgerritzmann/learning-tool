@@ -35,10 +35,59 @@ def make_pdf(folder):
         c.setFont('Helvetica', 12); c.drawString(60, 480, body)
         c.showPage()
     c.save()
-    return path
+    exam = os.path.join(folder, 'Fragenkatalog.pdf')
+    c = canvas.Canvas(exam, pagesize=A4)
+    c.setFont('Helvetica', 12)
+    c.drawString(40, 800, 'a) Was bedeutet Zeitraumbezogenheit?')
+    c.drawString(40, 780, 'b) Wozu dient die Schwankungsrueckstellung?')
+    c.drawString(40, 760, 'c) Was ist Solvency II?')
+    c.showPage(); c.save()
+    return path, exam
+
+
+def slides_in(text):
+    return sorted({int(x) for x in re.findall(r'=== Folie (\d+) ===', text)})
+
+
+def pipeline(user):
+    step = re.search(r'# Schritt (\d)', user).group(1)
+    seen.append('P' + step)
+    if step == '2':
+        return {'questions': [
+            {'local_no': 'a', 'text': 'Was bedeutet Zeitraumbezogenheit?', 'kind': 'wissen', 'topic_hint': '', 'points': None},
+            {'local_no': 'b', 'text': 'Wozu dient die Schwankungsrückstellung?', 'kind': 'wissen', 'topic_hint': '', 'points': None},
+            {'local_no': 'c', 'text': 'Was ist Solvency II?', 'kind': 'wissen', 'topic_hint': '', 'points': None}]}
+    if step == '3':
+        return {'assignments': [
+            {'qid': 'E1-a', 'chapter_ids': ['M1'], 'slides': [3], 'in_script': True, 'note': ''},
+            {'qid': 'E1-b', 'chapter_ids': ['M2'], 'slides': [5], 'in_script': True, 'note': ''},
+            {'qid': 'E1-c', 'chapter_ids': [], 'slides': [], 'in_script': False, 'note': 'nicht im Skript'}]}
+    if step == '5':
+        nums = slides_in(user)
+        key = re.search(r'card_key fortlaufend: (\S+)-01', user).group(1)
+        q = re.findall(r'"qid":"(E1-[a-z])"', user)
+        concepts = re.findall(r'^- (.+)$', user.split('Konzepte dieses Abschnitts')[1].split('Folien (Text')[0], re.M)
+        cards = []
+        for i, n in enumerate(nums[:-1]):  # leaves the last page out on purpose
+            cards.append({'card_key': f'{key}-{i + 1:02d}', 'chapter_label': 'X', 'question': f'Was steht auf Seite {n}?', 'back': f'→ Inhalt von Seite {n}\n- Punkt',
+                          'image_slide': None, 'source_slides': [n], 'question_ids': q if i == 0 else [], 'derived': False, 'concept': concepts[i % len(concepts)] if concepts else ''})
+        return {'cards': cards, 'not_covered': []}
+    if step == '6':
+        missing = [int(x) for x in re.findall(r'\d+', re.search(r'Folien ohne Karte: ([^\n]*)', user).group(1))]
+        new = [{'card_key': 'L1', 'chapter_label': 'X', 'question': f'Was steht auf Seite {missing[0]}?', 'back': '→ nachgefüllt', 'image_slide': None, 'source_slides': missing, 'question_ids': [], 'derived': False, 'concept': ''}] if missing else []
+        return {'new_cards': new, 'extended_cards': [], 'not_covered': []}
+    if step == '7':
+        keys = re.findall(r'"card_key":"([^"]+)"', user)
+        return {'checks': [{'card_key': k, 'verdict': 'ok', 'unsupported_lines': [], 'corrected_question': None, 'corrected_back': None, 'reason': ''} for k in keys]}
+    if step == '8':
+        qids = list(dict.fromkeys(re.findall(r'"qid":"(E1-[a-z])"', user)))
+        return {'results': [{'qid': q, 'required_points': ['x'], 'covered_points': ['x'], 'missing_points': [], 'covering_card_keys': []} for q in qids]}
+    raise Exception('step ' + step)
 
 
 def answer(system, user):
+    if 'Pipeline' in system:
+        return pipeline(user)
     if 'knowledge tree' in system:
         seen.append('tree')
         return {'tree': [
@@ -70,7 +119,7 @@ def gemini(route):
 def main():
     srv = subprocess.Popen([sys.executable, '-m', 'http.server', str(PORT), '--directory', ROOT, '--bind', '127.0.0.1'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     tmp = tempfile.mkdtemp()
-    pdf = make_pdf(tmp)
+    pdf, exam = make_pdf(tmp)
     try:
         time.sleep(0.8)
         with sync_playwright() as p:
@@ -86,8 +135,9 @@ def main():
             page.goto(BASE + '#new')
             page.wait_for_selector('#new-top')
             page.fill('input[name=name]', 'Versicherung')
-            page.set_input_files('#nt-files', pdf)
-            page.wait_for_selector('.nt-file')
+            page.set_input_files('#nt-files', [pdf, exam])
+            page.wait_for_selector('.nt-file:nth-child(2)')
+            check(page.eval_on_selector('.nt-file:has-text("Fragenkatalog") .nt-kind .on', 'b => b.dataset.kind') == 'exam', 'the question catalogue is taken as an exam')
             page.click('#build')
             page.wait_for_selector('#ol')
             check(seen == ['tree'], 'one script builds a knowledge tree, not the plain outline')
@@ -98,29 +148,40 @@ def main():
             page.fill('#ol', text.replace('## Charakteristika (p. 3–4)', '## Charakteristika des Geschäfts (p. 3–4)').replace('- Stochastizitaet (p. 4)', '- Stochastizitaet (p. 4)\n- Kollektivbildung (p. 4)'))
             page.click('#make')
             page.wait_for_function("location.hash.startsWith('#topic-')", timeout=15000)
-            for _ in range(60):
-                n = ev("""async () => { const S = await import('./js/store.js'); return S.all('cards').filter((c) => c.status === 'draft').length; }""")
-                if n >= 6:
+            for _ in range(90):
+                done = ev("""async () => { const S = await import('./js/store.js'); return S.all('concepts').filter((c) => c.parentId && c.gen && c.gen.state === 'review').length; }""")
+                if done >= 2:
                     break
                 time.sleep(0.5)
             data = ev("""async () => { const S = await import('./js/store.js');
-              const cs = S.all('concepts'); const cards = S.all('cards');
-              return { concepts: cs.map((c) => ({ id: c.id, title: c.title, parent: c.parentId, pages: c.pages || null, concepts: c.concepts || null })),
-                       cards: cards.map((c) => ({ conceptId: c.conceptId, front: c.front, concept: c.concept, status: c.status })) }; }""")
+              const t = S.all('topics')[0];
+              return { topic: { course: t.course, examKind: t.examKind, q: t.examQuestions },
+                       concepts: S.all('concepts').map((c) => ({ id: c.id, title: c.title, parent: c.parentId, pages: c.pages || null, concepts: c.concepts || null, gen: c.gen || null })),
+                       cards: S.all('cards').map((c) => ({ conceptId: c.conceptId, front: c.front, back: c.back, concept: c.concept, flags: c.flags, status: c.status })) }; }""")
             secs = [c for c in data['concepts'] if c['parent']]
             chs = [c for c in data['concepts'] if not c['parent']]
             check(len(chs) == 2 and len(secs) == 2, 'chapters and sections become nodes, concepts do not')
             s1 = next((c for c in secs if c['title'] == 'Charakteristika des Geschäfts'), None)
+            s2 = next((c for c in secs if c['title'] != 'Charakteristika des Geschäfts'), None)
             check(s1 is not None and s1['pages'] == [3, 4], 'the edited section keeps its pages, without them in the title')
             check(s1 and [k['title'] for k in s1['concepts']] == ['Zeitraumbezogenheit', 'Stochastizitaet', 'Kollektivbildung'], 'the concepts sit on the section, the added one included')
-            first_call = next((u for u in seen[1:] if 'Zeitraumbezogenheit' in u), '')
-            check('Stochastizitaet: Hoehe' in first_call and 'Schwankungsrueckstellung glaettet' not in first_call, 'the section gets the text of its own pages only')
-            check('Concepts of this section' in first_call and '- Kollektivbildung' in first_call, 'the card prompt lists the concepts of the section')
-            cards = {c['front']: c for c in data['cards']}
-            check(cards.get('Was bedeutet Zeitraumbezogenheit?', {}).get('concept') == 'Zeitraumbezogenheit', 'a card gets its concept, matched without case')
-            check(cards.get('Was bedeutet Stochastizitaet?', {}).get('concept') == '', 'a concept not in the list is left empty')
-            check('Was ist Versicherung?' in cards and cards['Was ist Versicherung?']['conceptId'] == s1['id'], 'a card without concept stays at its section')
-            check(len(data['cards']) == 6, f'all cards are kept as drafts ({len(data["cards"])})')
+            check(data['topic']['course'] == 'hauptvorlesung_theorie' and data['topic']['examKind'] == 'wissen', 'the topic keeps course and exam kind')
+            q = {x['qid']: x for x in (data['topic']['q'] or [])}
+            check(set(q) == {'E1-a', 'E1-b', 'E1-c'}, 'the exam questions are read once and kept on the topic')
+            check(q.get('E1-a', {}).get('moduleIds') == [s1['id']] and q.get('E1-b', {}).get('moduleIds') == [s2['id']], 'each question is assigned to its section')
+            check(seen.count('P2') == 1 and seen.count('P3') == 1, 'questions are read and assigned only once for the topic')
+            gen5 = [u for u in seen if u == 'P5']
+            check(len(gen5) == 2 and not any(u == 'tree' for u in seen[1:]), 'each section is written by the pipeline')
+            c1 = [c for c in data['cards'] if c['conceptId'] == s1['id']]
+            fronts = ' '.join(c['front'] for c in c1)
+            check('Seite 3' in fronts and 'Seite 4' in fronts and 'Seite 5' not in fronts, 'a section gets only its own pages')
+            check(any(c['concept'] == 'Zeitraumbezogenheit' for c in c1), 'cards carry the concept of the section')
+            check(any('filled' in (c['flags'] or []) for c in c1), 'the page the AI left out is filled and marked')
+            check(c1 and c1[0]['front'].startswith('Besonderheiten - Charakteristika des Geschäfts:'), 'the front starts with chapter and section')
+            check(all(c['status'] == 'draft' for c in data['cards']), 'the cards wait as drafts for the check')
+            page.goto(BASE + '#review-' + s1['id'])
+            page.wait_for_selector('.rv-row')
+            check('Zeitraumbezogenheit' in page.inner_text('.rv-list') and 'added to close a gap' in page.inner_text('.rv-list'), 'the review shows concept and marks')
             check(not errors, f'no page errors {errors}')
             b.close()
     finally:

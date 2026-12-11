@@ -358,6 +358,7 @@ export function toAppCards(cards) {
     type: 'flashcard',
     front: `${c.chapter_label}:\n${c.question}`,
     back: String(c.back || '').trim(),
+    concept: c.concept || '',
     imageSlide: c.image_slide || null,
     sourceSlides: c.source_slides || [],
     questionIds: c.question_ids || [],

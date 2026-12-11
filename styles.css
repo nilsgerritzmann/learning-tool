@@ -877,3 +877,10 @@ select.quiet { padding-right: 22px; background-position: right 4px center; }
 .set-row .btn.small .ico { margin-right: 6px; vertical-align: 0; }
 .set-row .row.gap.wrap { flex-wrap: nowrap; }
 label.btn { flex-direction: row; gap: 0; font-weight: 500; color: var(--text); }
+
+/* review: open points of a section and the marks of a card */
+.rv-open { margin: 0 0 12px; font-size: 13px; color: var(--muted); }
+.rv-open summary { cursor: pointer; }
+.rv-open ul { margin: 6px 0 0; padding-left: 18px; }
+.rv-marks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); padding: 2px 2px 0; }
+.rv-marks .ico { width: 12px; height: 12px; margin-right: 3px; vertical-align: -1px; }

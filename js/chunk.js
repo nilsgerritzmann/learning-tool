@@ -56,7 +56,7 @@ export function assignByPages(modules, source) {
     let target = ranged.find((m) => page >= m.pages[0] && page <= (m.pages[1] || m.pages[0]));
     if (!target) target = [...ranged].reverse().find((m) => m.pages[0] <= page);
     if (!target) return; // before the first range: title page, outline, organisation
-    out.get(target.id).push({ sourceId: source.id, source: source.title, title: sec.title || '', text: sec.text || '' });
+    out.get(target.id).push({ sourceId: source.id, source: source.title, title: sec.title || '', text: sec.text || '', page });
   });
   return out;
 }

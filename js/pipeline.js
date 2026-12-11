@@ -244,7 +244,7 @@ export async function run(job, { library = null, save = async () => {}, onLog = 
       if (w.stage === 'generate') {
         const r = await step('05_karten_generieren', {
           ...chapterVars(), KURSTYP: kurstyp, KLAUSURTYP: job.meta.klausurtyp || 'wissen', SPRACHE: job.meta.sprache,
-          KAPITEL_ID: ch.chapter_id, FRAGEN_DES_KAPITELS: qBlock, FOLIEN_KARTE: S.slideBlock(chSlides, w.keep),
+          KAPITEL_ID: ch.chapter_id, FRAGEN_DES_KAPITELS: qBlock, KONZEPTE: '(keine)', FOLIEN_KARTE: S.slideBlock(chSlides, w.keep),
         }, {
           images: await pics(w.keep.filter((k) => job.slides[k - 1]?.heavy)),
           // only structural problems block; missing slides and questions are filled in the next step
@@ -359,4 +359,138 @@ export function result(job) {
     cards: chapters.flatMap((c) => c.cards || []),
     open: S.openPoints({ questions: job.questions, assignments: job.assignments, chapters }),
   };
+}
+
+
+// =====================================================================
+// Used by the app's card queue: exam questions once per topic, then one section at a time
+// =====================================================================
+
+/** The kind of an exam document from its name, for the extraction prompt. */
+export const examType = (name) => (/(katalog|catalog|lernfragen|fragen|questions)/i.test(name) ? 'fragenkatalog' : /(übung|uebung|probe|practice|mock|muster)/i.test(name) ? 'uebungsklausur' : 'altklausur');
+
+/**
+ * Read the questions of all exam documents of a topic and assign them to its modules.
+ * exams: [{ name, text }], modules: [{ key, title, from?, to? }], slides: [{ n, title, text }] (may be empty when the
+ * material has no page numbers). Returns [{ qid, text, kind, doc, moduleKeys, slides, inScript }].
+ */
+export async function examQuestions({ exams, modules, slides = [], log = () => {} }) {
+  const questions = [];
+  for (let i = 0; i < exams.length; i++) {
+    const ex = exams[i];
+    if (!String(ex.text || '').trim()) continue;
+    const markers = S.countMarkers(ex.text);
+    const check = (d) => {
+      if (!d.questions.length) return ['Es wurde keine Frage erfasst.'];
+      if (markers >= 3 && d.questions.length < Math.floor(markers * 0.85)) return [`Im Dokument stehen etwa ${markers} Teilfragen (a), b), c) …), erfasst sind nur ${d.questions.length}. Erfasse jede Teilfrage einzeln.`];
+      return [];
+    };
+    const r = await step('02_fragen_extrahieren', { DOKUMENTTYP: examType(ex.name) }, { appendText: `--- Dokument: ${ex.name} ---\n${ex.text.slice(0, 60000)}`, check, maxTokens: 8000, log });
+    questions.push(...S.questionIds(i + 1, r.data?.questions || []).map((q) => ({ ...q, doc: ex.name })));
+    await sleep(GAP_MS);
+  }
+  if (!questions.length) return [];
+  const qids = questions.map((q) => q.qid);
+  const chapters = modules.map((m) => ({ chapter_id: m.key, title: m.title, ...(m.from ? { first_slide: m.from, last_slide: m.to } : {}) }));
+  const n = slides.length ? Math.max(...slides.map((x) => x.n)) : 1e9;
+  const r = await step('03_fragen_zuordnen', {
+    KAPITEL: JSON.stringify(chapters),
+    FOLIENTITEL: slides.length ? S.titleBlock(slides) : '(Das Material hat keine Foliennummern. Lass slides leer.)',
+    FRAGEN: JSON.stringify(questions.map(({ qid, text, kind }) => ({ qid, text, kind }))),
+  }, { check: (d) => S.checkAssignments(d.assignments, qids, chapters, n), maxTokens: 8000, log });
+  const by = new Map((r.data?.assignments || []).map((a) => [a.qid, a]));
+  return questions.map((q) => {
+    const a = by.get(q.qid);
+    return { qid: q.qid, text: q.text, kind: q.kind, doc: q.doc, moduleKeys: a?.chapter_ids || [], slides: a?.slides || [], inScript: a ? !!a.in_script : false, note: a?.note || '' };
+  });
+}
+
+/**
+ * Write the cards of one section the way the pipeline does: generate, fill gaps until every slide and question is
+ * accounted for, fact check, and test the cards against the exam questions of the section.
+ * slides: [{ n, title, text }] with the page numbers of the script (or 1..k). questions: [{ qid, text, kind, slides }].
+ * Returns { cards: [app cards], open: [sentences], calls }. Throws AI errors of kind limit/busy/auth.
+ */
+export async function writeSection({ label, key = 'A', slides, questions = [], concepts = [], course = 'hauptvorlesung_theorie', examKind = 'wissen', log = () => {} }) {
+  const a = await loadAssets();
+  const sprache = S.guessLanguage(slides.map((x) => x.text).join('\n'));
+  const all = slides.map((x) => x.n);
+  const from = Math.min(...all), to = Math.max(...all);
+  const qids = questions.map((q) => q.qid);
+  const qBlock = questions.length ? JSON.stringify(questions.map(({ qid, text, kind, slides: sl }) => ({ qid, text, kind, slides: sl || [] }))) : '(keine)';
+  const conceptBlock = concepts.length ? concepts.map((c) => `- ${c.title || c}`).join('\n') : '(keine)';
+  const base = { REGELWERK: a.regelwerk, BEISPIELE: a.beispiele, KAPITEL_TITEL: label };
+  const check = (cards, nc) => S.checkChapterCards(cards, { keep: all, qids, from, to, notCovered: nc });
+  let calls = 0;
+
+  const gen = await step('05_karten_generieren', {
+    ...base, KURSTYP: course, KLAUSURTYP: examKind, SPRACHE: sprache, KAPITEL_ID: key,
+    FRAGEN_DES_KAPITELS: qBlock, KONZEPTE: conceptBlock, FOLIEN_KARTE: S.slideBlock(slides),
+  }, { check: (d) => check(d.cards, d.not_covered).problems.filter((p) => !/^These (slides|questions)/.test(p)), maxTokens: 14000, log });
+  calls++;
+  let cards = gen.data?.cards || [];
+  let notCovered = gen.data?.not_covered || [];
+  if (!cards.length) throw new AI.AIError('No card came back for this section.', 'other');
+
+  const fill = async (points = []) => {
+    const c = check(cards, notCovered);
+    if (!c.missingSlides.length && !c.missingQids.length && !points.length) return false;
+    const need = new Set([...c.missingSlides, ...questions.filter((q) => c.missingQids.includes(q.qid)).flatMap((q) => q.slides || [])].filter((x) => all.includes(x)));
+    await sleep(GAP_MS);
+    const r = await step('06_luecken_fuellen', {
+      ...base, KARTEN: JSON.stringify(cards),
+      FEHLENDE_FOLIEN: c.missingSlides.join(', ') || '(keine)',
+      FEHLENDE_FRAGEN: questions.filter((q) => c.missingQids.includes(q.qid)).map((q) => `${q.qid}: ${q.text}`).join('\n') || '(keine)',
+      FEHLENDE_PUNKTE: points.join('\n') || '(keine)',
+      FOLIEN: S.slideBlock(slides, need.size ? [...need] : null),
+    }, { maxTokens: 10000, log });
+    calls++;
+    if (r.data) {
+      cards = S.applyGapFill(cards, r.data);
+      notCovered = [...notCovered, ...(r.data.not_covered || []).map((x) => ({ slide: Number(x.ref) || x.ref, reason: x.reason }))];
+    }
+    return true;
+  };
+  for (let round = 0; round < FILL_ROUNDS; round++) if (!(await fill())) break;
+
+  const factcheck = async (only = null) => {
+    const target = cards.filter((c) => !c.struck && (!only || only.has(c.card_key)));
+    if (!target.length) return;
+    const src = [...new Set(target.flatMap((c) => c.source_slides || []))];
+    await sleep(GAP_MS);
+    const r = await step('07_faktencheck', {
+      KARTEN: JSON.stringify(target.map(({ card_key, chapter_label, question, back, source_slides, derived }) => ({ card_key, chapter_label, question, back, source_slides, derived }))),
+      FOLIEN: S.slideBlock(slides, src),
+    }, { check: (d) => S.checkFactcheck(d.checks, target), maxTokens: 12000, log });
+    calls++;
+    if (r.data) cards = S.applyFactcheck(cards, r.data.checks);
+  };
+  await factcheck();
+
+  let gaps = [];
+  if (questions.length) {
+    await sleep(GAP_MS);
+    const ans = [...new Set(questions.flatMap((q) => q.slides || []))].filter((x) => all.includes(x));
+    const r = await step('08_abdeckungstest', {
+      FRAGEN_DES_KAPITELS: qBlock, FOLIEN: S.slideBlock(slides, ans.length ? ans : null),
+      KARTEN: JSON.stringify(cards.filter((c) => !c.struck).map(({ card_key, question, back }) => ({ card_key, question, back }))),
+    }, { check: (d) => S.checkCoverage(d.results, qids), maxTokens: 8000, log });
+    calls++;
+    gaps = S.missingPoints(r.data?.results || []);
+    if (gaps.length) {
+      const before = new Map(cards.map((c) => [c.card_key, c.back]));
+      await fill(gaps);
+      const changed = new Set(cards.filter((c) => before.get(c.card_key) !== c.back).map((c) => c.card_key));
+      if (changed.size) await factcheck(changed);
+    }
+  }
+
+  const final = check(cards, notCovered);
+  const names = concepts.map((c) => String(c.title || c).toLowerCase());
+  const out = S.toAppCards(cards.map((c) => ({ ...c, chapter_label: label }))).map((c) => ({ ...c, concept: names.includes(String(c.concept || '').toLowerCase()) ? concepts[names.indexOf(String(c.concept).toLowerCase())].title || c.concept : '' }));
+  const open = [
+    ...final.missingSlides.map((x) => `Page ${x} has no card.`),
+    ...final.missingQids.map((q) => `Exam question ${q} has no card: ${questions.find((x) => x.qid === q)?.text || ''}`),
+  ];
+  return { cards: out, open, calls, skipped: notCovered };
 }

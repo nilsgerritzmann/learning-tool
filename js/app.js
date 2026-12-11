@@ -81,6 +81,8 @@ async function boot() {
 /** One-time data updates: fold units into modules, give scenario questions a schedule. */
 async function migrateTopics() {
   let changed = false;
+  // half topic records (only an update arrived, the topic itself was deleted) are removed
+  for (const t of all('topics').filter((x) => !x.name && !x.createdAt)) { await store.del('topics', t.id); changed = true; }
   for (const t of all('topics')) if (await M.flattenUnits(t)) changed = true;
   if (await M.seedExamProfiles()) changed = true;
   const noSrs = all('cards').filter((c) => c.type === 'mc' && !c.srs);
@@ -122,7 +124,7 @@ const ICONS = {
 const icon = (k, size = 18) => `<svg class="ic" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[k]}</svg>`;
 
 function renderNav(name, id) {
-  const topics = all('topics').sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const topics = all('topics').sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
   const cur = ['topic', 'study', 'exam'].includes(name) ? id : ['concept', 'review'].includes(name) ? get('concepts', id)?.topicId : '';
   const due = topics.reduce((n, t) => n + dueNowCount(t), 0);
   const topicHref = cur ? `#topic-${cur}` : topics[0] ? `#topic-${topics[0].id}` : '#new';
@@ -222,7 +224,7 @@ function setupDesktop() {
 const name0 = () => (location.hash.startsWith('#concept-') ? { conceptId: decodeURIComponent(location.hash.slice(9)) } : {});
 
 function renderDashboard() {
-  const topics = all('topics').sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const topics = all('topics').sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
   if (!topics.length) return renderWelcome();
   view().innerHTML = `
     ${helperBanner()}
@@ -606,11 +608,17 @@ function bindQueuePanel(t) {
 }
 
 /** The check of one module: all cards in a list, all ticked, text editable in place. */
+const FLAG_TEXT = { derived: 'partly derived', corrected: 'corrected by the check', filled: 'added to close a gap', merged: 'merged' };
+const rvMarks = (cd) => {
+  const m = [cd.concept && `${ico('tag')}${esc(cd.concept)}`, ...(cd.flags || []).map((f) => FLAG_TEXT[f]).filter(Boolean).map(esc)].filter(Boolean);
+  return m.length ? `<div class="rv-marks">${m.join('<span>·</span>')}</div>` : '';
+};
+
 function renderReview(id) {
   const c = get('concepts', id);
   if (!c) return go('#today');
   const t = get('topics', c.topicId);
-  const cards = Q.draftsOf(id).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const cards = Q.draftsOf(id).sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
   const others = all('concepts').filter((x) => x.topicId === c.topicId && x.id !== id && x.gen?.state === 'review');
   if (!cards.length) {
     view().innerHTML = `<header class="page-head"><div><p class="eyebrow">${esc(t.name)}</p><h1>${esc(c.title)}</h1><p class="sub">No cards wait for a check here.</p></div></header>
@@ -620,10 +628,11 @@ function renderReview(id) {
   view().innerHTML = `
     <header class="page-head"><div><p class="eyebrow"><a href="#topic-${t.id}">${esc(t.name)}</a> · ${esc(P.pathOf(c).slice(0, -1).join(' › '))}</p><h1>${esc(c.title)}</h1>
       <p class="sub">${cards.length} cards. Untick what is wrong, change the text right in the row. Only ticked cards are added.</p></div></header>
+    ${(c.gen?.open || []).length ? `<details class="rv-open"><summary>${c.gen.open.length} open point${c.gen.open.length === 1 ? '' : 's'}</summary><ul>${c.gen.open.map((o) => `<li>${esc(o)}</li>`).join('')}</ul></details>` : ''}
     <div class="rv-list">
       ${cards.map((cd, i) => `<div class="rv-row" data-id="${cd.id}">
         <label class="rv-pick"><input type="checkbox" checked aria-label="Keep card ${i + 1}"></label>
-        <div class="cand-body"><textarea data-front rows="2" aria-label="Question">${esc(cd.front)}</textarea><textarea data-back rows="${Math.min(8, Math.max(2, cd.back.split('\n').length + 1))}" aria-label="Answer">${esc(cd.back)}</textarea></div></div>`).join('')}
+        <div class="cand-body"><textarea data-front rows="2" aria-label="Question">${esc(cd.front)}</textarea><textarea data-back rows="${Math.min(8, Math.max(2, cd.back.split('\n').length + 1))}" aria-label="Answer">${esc(cd.back)}</textarea>${rvMarks(cd)}</div></div>`).join('')}
     </div>
     <div class="rv-bar">
       <button class="btn ghost small" id="rv-again">Write again</button>
@@ -846,8 +855,8 @@ function renderConcept(id) {
   if (!c) return go('#today');
   const t = get('topics', c.topicId);
   const path = P.pathOf(c);
-  const snippets = all('snippets').filter((s) => s.conceptId === id).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  const all_ = P.cardsOfConcept(id).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const snippets = all('snippets').filter((s) => s.conceptId === id).sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
+  const all_ = P.cardsOfConcept(id).sort((a, b) => String(a.createdAt || '').localeCompare(String(b.createdAt || '')));
   const cards = all_.filter(P.isKnowledge);
   const scen = all_.filter(P.isQuiz);
   const m = P.conceptMastery(id);

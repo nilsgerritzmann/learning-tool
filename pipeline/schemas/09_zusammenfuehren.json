@@ -44,6 +44,10 @@
         "derived": {
           "type": "boolean",
           "description": "true, wenn Teile der Rückseite aus dem Skript abgeleitet und nicht wörtlich enthalten sind"
+        },
+        "concept": {
+          "type": "string",
+          "description": "Titel aus der Konzeptliste, leer wenn keiner passt"
         }
       },
       "required": [
