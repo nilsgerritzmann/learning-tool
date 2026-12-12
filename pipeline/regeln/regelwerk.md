@@ -70,6 +70,7 @@ Klausurtyp beim Anlegen des Fachs abfragen
 - Die Anzahl der Karten ergibt sich aus dem Inhalt, nicht aus einer Quote. Orientierung
   - theorielastige Hauptvorlesung: eine Karte auf 2 bis 3 Folien
   - Vorlesungsreihe oder praxislastiges Skript: eine Karte auf 3 bis 5 Folien
+  - Die Teile eines Modells, einer Bilanz oder eines Rahmenwerks (z. B. die drei Säulen samt ORSA und Berichtswesen) stehen auf einer Karte, nicht auf je einer eigenen
 - Im Zweifel weglassen. Der Test hat gezeigt, dass zu viele Karten das größere Problem sind als fehlende.
 
 ## 2 Aufbau. Wie Inhalte auf Karten verteilt werden

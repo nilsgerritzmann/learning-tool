@@ -155,14 +155,15 @@ export function checkAssignments(list, qids, chapters, n) {
 /**
  * Trust the slide numbers over the chapter names: a question goes to the chapters its answer slides lie in.
  * partial: only some chapters are worked on, so a question whose slides all lie elsewhere is left out of this run.
- * Questions without slide numbers keep the chapters the AI named.
+ * Questions without slide numbers keep the chapters the AI named, except in a partial run, where they are left out:
+ * nothing shows that they belong to the slides worked on.
  */
 export function fitAssignments(list, chapters, { partial = false } = {}) {
   const ranged = chapters.filter((c) => c.first_slide && c.last_slide);
   if (!ranged.length) return list;
   return list.map((a) => {
     const slides = a.slides || [];
-    if (!slides.length) return a;
+    if (!slides.length) return partial ? { ...a, chapter_ids: [], in_script: false, note: 'außerhalb der bearbeiteten Folien' } : a;
     // one chapter per question: the one that holds most of its slides (the first on a tie), so two chapters
     // do not write the same card
     const count = (c) => slides.filter((n) => n >= c.first_slide && n <= c.last_slide).length;
@@ -246,8 +247,19 @@ const SKIP_KIND = /beispiel|gliederung|agenda|statistik|chart|rechen|literatur|o
  * notCovered: [{slide, reason}] the AI gave for slides it left out on purpose.
  * Returns { problems: [sentence], missingSlides: [n], missingQids: [qid] }.
  */
-export function checkChapterCards(cards, { keep = [], qids = [], from = 1, to = 1e9, notCovered = [] } = {}) {
+/** At most this many cards for a stretch of slides: the rulebook's density, one card per 3 slides for a lecture
+ * series or practical script, one per 2 for a theory-heavy main lecture. */
+export function maxCards(slideCount, course = '') {
+  return Math.max(3, Math.ceil(slideCount / (/hauptvorlesung|theorie/.test(course) ? 2 : 3)));
+}
+
+const CALC = /^(ermitteln|berechnen|errechnen|bestimmen) sie|rechnerische|\d[\d.]*\s?(€|euro|eur)\b/i;
+
+export function checkChapterCards(cards, { keep = [], qids = [], from = 1, to = 1e9, notCovered = [], max = 0, noCalc = false } = {}) {
   const problems = [];
+  const live = cards.filter((c) => !c.struck);
+  if (max && live.length > max) problems.push(`There are ${live.length} cards for ${to - from + 1} slides. The rulebook asks for at most ${max} here. Put cards on the same concept together: the parts of one model, one balance sheet or one framework go on one card. Every slide and every exam question stays covered.`);
+  if (noCalc) for (const c of live) if (CALC.test(c.question || '')) problems.push(`Card ${c.card_key} is a calculation card. The exam asks knowledge only: ask for the formula and what it says, without the numbers of an exercise.`);
   const keys = new Set();
   const covered = new Set();
   const answered = new Set();

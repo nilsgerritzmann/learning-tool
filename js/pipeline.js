@@ -239,7 +239,7 @@ export async function run(job, { library = null, save = async () => {}, onLog = 
       }
 
       const chapterVars = () => ({ REGELWERK: a.regelwerk, BEISPIELE: a.beispiele, KAPITEL_TITEL: ch.title });
-      const cardCheck = (cards, notCovered) => S.checkChapterCards(cards, { keep: w.keep, qids, from, to, notCovered });
+      const cardCheck = (cards, notCovered, strict = false) => S.checkChapterCards(cards, { keep: w.keep, qids, from, to, notCovered, ...(strict ? { max: S.maxCards(to - from + 1, kurstyp), noCalc: (job.meta.klausurtyp || 'wissen') === 'wissen' } : {}) });
 
       if (w.stage === 'generate') {
         const r = await step('05_karten_generieren', {
@@ -248,7 +248,7 @@ export async function run(job, { library = null, save = async () => {}, onLog = 
         }, {
           images: await pics(w.keep.filter((k) => job.slides[k - 1]?.heavy)),
           // only structural problems block; missing slides and questions are filled in the next step
-          check: (d) => cardCheck(d.cards, d.not_covered).problems.filter((p) => !/^These (slides|questions)/.test(p)),
+          check: (d) => cardCheck(d.cards, d.not_covered, true).problems.filter((p) => !/^These (slides|questions)/.test(p)),
           maxTokens: 14000, log,
         });
         w.cards = r.data?.cards || [];
@@ -429,14 +429,14 @@ export async function writeSection({ label, key = 'A', slides, questions = [], c
   const qBlock = questions.length ? JSON.stringify(questions.map(({ qid, text, kind, slides: sl }) => ({ qid, text, kind, slides: sl || [] }))) : '(keine)';
   const conceptBlock = concepts.length ? concepts.map((c) => `- ${c.title || c}`).join('\n') : '(keine)';
   const base = { REGELWERK: a.regelwerk, BEISPIELE: a.beispiele, KAPITEL_TITEL: label };
-  const check = (cards, nc) => S.checkChapterCards(cards, { keep: all, qids, from, to, notCovered: nc });
+  const check = (cards, nc, strict = false) => S.checkChapterCards(cards, { keep: all, qids, from, to, notCovered: nc, ...(strict ? { max: S.maxCards(slides.length, course), noCalc: examKind === 'wissen' } : {}) });
   let calls = 0;
 
   onStep('Writing cards');
   const gen = await step('05_karten_generieren', {
     ...base, KURSTYP: course, KLAUSURTYP: examKind, SPRACHE: sprache, KAPITEL_ID: key,
     FRAGEN_DES_KAPITELS: qBlock, KONZEPTE: conceptBlock, FOLIEN_KARTE: S.slideBlock(slides),
-  }, { images: await pics(heavy), check: (d) => check(d.cards, d.not_covered).problems.filter((p) => !/^These (slides|questions)/.test(p)), maxTokens: 14000, log });
+  }, { images: await pics(heavy), check: (d) => check(d.cards, d.not_covered, true).problems.filter((p) => !/^These (slides|questions)/.test(p)), maxTokens: 14000, log });
   calls++;
   let cards = gen.data?.cards || [];
   let notCovered = gen.data?.not_covered || [];

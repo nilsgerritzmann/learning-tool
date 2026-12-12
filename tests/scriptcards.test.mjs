@@ -149,7 +149,8 @@ test('fitAssignments follows the slide numbers and leaves out questions outside 
   assert.deepEqual(out[0].chapter_ids, ['B']);
   assert.deepEqual(out[1].chapter_ids, []);
   assert.equal(out[1].in_script, false);
-  assert.deepEqual(out[2].chapter_ids, ['B']);
+  assert.deepEqual(out[2].chapter_ids, [], 'a partial run leaves out questions without slides');
+  assert.deepEqual(S.fitAssignments(list, chapters)[2].chapter_ids, ['B']);
   assert.deepEqual(out[3].chapter_ids, ['A'], 'one chapter on a tie');
   assert.deepEqual(S.fitAssignments([{ qid: 'q5', slides: [15, 32, 33] }], chapters)[0].chapter_ids, ['B'], 'the chapter with most slides');
   assert.deepEqual(S.fitAssignments(list, chapters)[1].chapter_ids, ['A'], 'a full run keeps the choice of the AI');
@@ -182,4 +183,14 @@ test('cards that talk about the slides are flagged, and "no exam relevance" coun
 test('"already on another card" is no reason to leave a marked slide out', () => {
   const r = S.checkChapterCards([{ card_key: 'a', question: 'q', back: 'b', source_slides: [1] }], { keep: [1, 2, 3], from: 1, to: 3, notCovered: [{ slide: 2, reason: 'in Karte a abgedeckt' }, { slide: 3, reason: 'Historie des Projekts' }] });
   assert.deepEqual(r.missingSlides, [2]);
+});
+
+test('too many cards and calculation cards are flagged', () => {
+  assert.equal(S.maxCards(32, 'vorlesungsreihe_praxis'), 11);
+  assert.equal(S.maxCards(32, 'hauptvorlesung_theorie'), 16);
+  const cards = Array.from({ length: 5 }, (_, i) => ({ card_key: `k${i}`, question: i ? `Was ist ${i}?` : 'Ermitteln Sie die Schadenquote.', back: 'b', source_slides: [1] }));
+  const r = S.checkChapterCards(cards, { keep: [1], from: 1, to: 6, max: 3, noCalc: true });
+  assert.ok(r.problems.some((p) => p.startsWith('There are 5 cards')));
+  assert.ok(r.problems.some((p) => p.includes('k0 is a calculation card')));
+  assert.ok(!S.checkChapterCards(cards, { keep: [1], from: 1, to: 6 }).problems.some((p) => /There are|calculation/.test(p)));
 });
