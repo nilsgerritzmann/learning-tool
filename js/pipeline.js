@@ -268,6 +268,7 @@ export async function run(job, { library = null, save = async () => {}, onLog = 
           FEHLENDE_FOLIEN: c.missingSlides.join(', ') || '(keine)',
           FEHLENDE_FRAGEN: qs.filter((q) => c.missingQids.includes(q.qid)).map((q) => `${q.qid}: ${q.text}`).join('\n') || '(keine)',
           FEHLENDE_PUNKTE: points.join('\n') || '(keine)',
+          KARTENZAHL: `${w.cards.filter((x) => !x.struck).length} Karten, Obergrenze ${S.maxCards(to - from + 1, kurstyp)}`,
           FOLIEN: S.slideBlock(chSlides, need.size ? [...need] : w.keep),
         }, { images: await pics([...need].filter((k) => job.slides[k - 1]?.heavy)), maxTokens: 10000, log });
         if (r.data) {
@@ -457,6 +458,7 @@ export async function writeSection({ label, key = 'A', slides, questions = [], c
       FEHLENDE_FOLIEN: c.missingSlides.join(', ') || '(keine)',
       FEHLENDE_FRAGEN: questions.filter((q) => c.missingQids.includes(q.qid)).map((q) => `${q.qid}: ${q.text}`).join('\n') || '(keine)',
       FEHLENDE_PUNKTE: points.join('\n') || '(keine)',
+      KARTENZAHL: `${cards.filter((x) => !x.struck).length} Karten, Obergrenze ${S.maxCards(slides.length, course)}`,
       FOLIEN: S.slideBlock(slides, need.size ? [...need] : null),
     }, { images: await pics([...need].filter((n) => heavy.includes(n))), maxTokens: 10000, log });
     calls++;
