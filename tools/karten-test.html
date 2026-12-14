@@ -179,6 +179,9 @@ async function go(fresh) {
         $('#log').textContent = '';
         const ranges = parseRange($('#range').value);
         if (ranges.length) {
+          const n = job.slides.length;
+          const off = ranges.filter((r) => r.a > n);
+          if (off.length) throw Object.assign(new Error(`Das Skript hat nur ${n} Folien, der Bereich ${off.map((r) => `${r.a}–${r.b}`).join(', ')} liegt dahinter. Ist im Feld Skript das richtige PDF?`), { kind: 'input' });
           job.chapters = S.splitChapters(ranges.map((r, i) => ({ chapter_id: `K${i + 1}`, title: guessTitle(r), first_slide: r.a, last_slide: Math.min(r.b, job.slides.length) })), 60);
           job.stage = 'questions';
           job.meta.partial = true;
@@ -195,7 +198,7 @@ async function go(fresh) {
     console.error(e);
     // other errors (an answer that could not be read, a passing hiccup) get three more tries while nothing moves
     if (tries.at !== saves) tries = { at: saves, n: 0 };
-    const again = e?.kind !== 'auth' && job && !['limit', 'busy'].includes(e?.kind) && ++tries.n <= 3;
+    const again = !['auth', 'input'].includes(e?.kind) && job && !['limit', 'busy'].includes(e?.kind) && ++tries.n <= 3;
     if (['limit', 'busy'].includes(e?.kind) || again) setTimeout(() => autoResume(e), 0);
     else setStatus(e?.kind === 'auth' ? `Pausiert: ${e.message} Schlüssel prüfen, dann auf Weiter tippen.` : `Fehler: ${e.message}`, true);
   } finally {
