@@ -183,6 +183,7 @@ async function callOai(e, { system, parts, maxTokens, json, patient = true, cap 
     return again({ json: false }, 1);
   }
   if (res.status === 401 || res.status === 403) throw new AIError(keyHelp(e.preset, e.key, name), 'auth');
+  if (res.status === 402) throw new AIError(e.preset === 'mistral' ? 'Mistral wants a plan for this key. Turn on the free Experiment plan in the Mistral console (Subscription), then make a new key.' : `${name} asks for payment (402): no free use left for this key or model.`, 'auth');
   if (!res.ok) throw new AIError(`${name} error ${res.status}: ${msg}`, 'other');
   const text = body.choices?.[0]?.message?.content || '';
   if (!text) throw new AIError(`${name} gave no answer. Try again.`, 'busy');
