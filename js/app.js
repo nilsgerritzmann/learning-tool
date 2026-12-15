@@ -1937,7 +1937,7 @@ function renderSettings() {
     if (d.add) {
       const p = AI.PRESETS[d.add];
       const entry = { id: `e${Math.random().toString(36).slice(2, 8)}`, preset: d.add, key: '', base: p.base, model: p.model, on: true };
-      st.chain.push(entry); ui.suggest = false; if (d.add === 'custom') ui.details.add(entry.id);
+      if (d.add === 'mistral') st.chain.unshift(entry); else st.chain.push(entry); /* Mistral carries the long steps best, so it goes first */ ui.suggest = false; if (d.add === 'custom') ui.details.add(entry.id);
       drawAI(); $(`.ai-row[data-id="${entry.id}"] input[data-f=key]`)?.focus(); await saveNow(); return;
     }
     const item = rowOf(b);

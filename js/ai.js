@@ -19,6 +19,7 @@ export const PRESETS = {
   gemini: { label: 'Gemini', kind: 'gemini', base: '', model: 'gemini-flash-latest', keyUrl: 'https://aistudio.google.com/apikey', blurb: 'Best all-rounder. Reads screenshots and links. Free daily limit.', note: 'Reads screenshots and links.' },
   groq: { label: 'Groq', kind: 'oai', base: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', keyUrl: 'https://console.groq.com/keys', blurb: 'Very fast. Text only. Free daily limit.', note: 'Text only.' },
   openrouter: { label: 'OpenRouter', kind: 'oai', base: 'https://openrouter.ai/api/v1', model: 'openrouter/free', keyUrl: 'https://openrouter.ai/settings/keys', blurb: 'Many free models behind one key. Text only, small daily limit.', note: 'Text only.' },
+  mistral: { label: 'Mistral', kind: 'oai', base: 'https://api.mistral.ai/v1', model: 'mistral-medium-latest', keyUrl: 'https://console.mistral.ai/api-keys', blurb: 'Large free limits on the Experiment plan. Text only here. Your requests may be used for training.', note: 'Text only here. Free Experiment plan, requests may be used for training.' },
   cerebras: { label: 'Cerebras', kind: 'oai', base: 'https://api.cerebras.ai/v1', model: 'gpt-oss-120b', keyUrl: 'https://cloud.cerebras.ai', blurb: 'Very fast. Free trial credit with low limits.', note: 'Free trial credit with low limits. Not every service allows calls from a web app, so test it.' },
   custom: { label: 'Other', kind: 'oai', base: '', model: '', keyUrl: '', blurb: 'Any service with an OpenAI-compatible address, free or paid.', note: 'Any service with an OpenAI-compatible address.' },
 };
@@ -168,8 +169,9 @@ async function callOai(e, { system, parts, maxTokens, json, patient = true, cap 
     throw new AIError(`${name}: this request is too long for its free per-minute limit. The next AI in the list takes it.`, 'skip');
   }
   if (res.status === 429) {
-    const wait = retryAfter(res, body);
-    if (patient && !attempt && wait != null && wait <= 30) { await sleep(wait * 1000 + 500); return again({}, 1); }
+    // Mistral's free plan allows one request a second and says no more: a short wait is enough
+    const wait = retryAfter(res, body) ?? (e.preset === 'mistral' && !/month|monthly/i.test(msg) ? 2 : null);
+    if (!attempt && wait != null && wait <= 30 && (patient || wait <= 3)) { await sleep(wait * 1000 + 500); return again({}, 1); }
     throw new AIError(LIMIT_MSG(name), 'limit', wait);
   }
   if (res.status === 413) throw new AIError(`${name}: this request is too long for it. The next AI in the list takes it.`, 'skip');
